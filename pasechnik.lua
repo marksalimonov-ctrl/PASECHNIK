@@ -1,8 +1,8 @@
--- Pasechnik / Пасечник 1.2.0 | original source in src/ | no external loaders
+-- Pasechnik / Пасечник 2.0.0 | original source in src/ | no external loaders
 
 local Core = (function()
 -- Pure Lua policy/configuration code; no Roblox globals.
-local Core = {NAME = "Пасечник", VERSION = "1.2.0", FORMAT = "BSSAutoProgress", SCHEMA_VERSION = 1}
+local Core = {NAME = "Пасечник", VERSION = "2.0.0", FORMAT = "BSSAutoProgress", SCHEMA_VERSION = 1}
 
 local function leaf(kind, default, min, max, values)
     return {kind = kind, default = default, min = min, max = max, values = values}
@@ -41,8 +41,7 @@ Core.ItemRanks = {
         ["Dark Scythe"]=14,Gummyballer=14},
     Backpack={Pouch=0,Jar=1,Backpack=2,Canister=3,["Mega-Jug"]=4,Compressor=5,
         ["Elite Barrel"]=6,["Port-O-Hive"]=7,["Red Port-O-Hive"]=8,
-        ["Blue Port-O-Hive"]=8,["Porcelain Port-O-Hive"]=10,["Coconut Canister"]=11,
-        ["Coconut Belt Bag"]=12},
+        ["Blue Port-O-Hive"]=8,["Porcelain Port-O-Hive"]=10,["Coconut Canister"]=11},
 }
 Core.FieldInfo = {
     ["Sunflower Field"]={0,"White"},["Dandelion Field"]={0,"White"},
@@ -65,6 +64,10 @@ for _,name in ipairs({"Wealth Clock","Treat Dispenser","Strawberry Dispenser","B
     "Honeyday Candles","Onett's Lid Art","Beesmas Feast","Gingerbread House"}) do Core.FreeToys[name]=true end
 
 Core.Schema = {
+    Progression={Enabled=bool(true),Color=enum("Mixed",{"Mixed","Blue","Red"}),
+        FarmWindow=num(90,15,600),TravelRetry=num(180,15,1800),
+        MaxFeedLevel=num(15,1,25),PreserveMixedUntilSSA=bool(true),
+        DesiredBees=map({}),GearGoals=list({"Porcelain Dipper","Porcelain Port-O-Hive","Honey Mask","Coconut Canister","Petal Belt"}),ReserveForGoal=bool(true)},
     General={AutoStart=bool(false),TickSeconds=num(0.3,0.15,3),StatsInterval=num(1,0.5,10),
         RemoteTimeout=num(12,2,60),ErrorPauseAfter=num(6,1,30),UIKey=str("RightShift"),PanicKey=str("F8"),
         AntiIdle=bool(true),SaveRuntime=bool(true),RuntimeSaveSeconds=num(60,15,600)},
@@ -102,7 +105,7 @@ Core.Schema = {
         ReservePercent=num(5,0,95),MaxSinglePurchase=num(300000000,0,1e15),
         MaxSessionHoney=num(0,0,1e15),BuyBasicEggs=bool(true),MaxEggPrice=num(10000000,1000,10000000),
         EggPriceOverride=num(0,0,10000000),EggStock=num(1,1,50),
-        AllowEstimatedGearPrice=bool(true),VisitShop=bool(true),CustomPlan=leaf("purchases",{})},
+        AllowEstimatedGearPrice=bool(false),VisitShop=bool(true),CustomPlan=leaf("purchases",{})},
     Toys={Enabled=bool(true),ScanSeconds=num(35,10,600),LootSeconds=num(4,0,30),
         Cooldowns=map({["Wealth Clock"]=3605,["Treat Dispenser"]=3605,
             ["Strawberry Dispenser"]=14405,["Blueberry Dispenser"]=14405,
@@ -251,6 +254,7 @@ function Core.canAfford(config,cost,honey,spent,inventory,materials)
     end; return true
 end
 function Core.fieldScore(config,field,bees,tasks)
+    if field.Unreachable then return nil end
     local known=Core.FieldInfo[field.Name]
     local min=config.Farm.MinBees[field.Name] or field.MinBees or (known and known[1])
     if min==nil or bees<min or Core.contains(config.Farm.Exclude,field.Name) then return nil end
@@ -305,12 +309,45 @@ end
 function Core.questOption(text)
     if type(text)~="string" then return false end
     local t=text:lower()
-    for _,word in ipairs({"buy","purchase","ticket","robux","купить","билет"}) do
+    for _,word in ipairs({"buy","purchase","ticket","robux","купить","билет","skip","cancel","abandon","decline","quit","reset","delete","reroll","replace","give up","отмен","пропуст"}) do
         if t:find(word,1,true) then return false end
     end
     return t:find("talk to",1,true)~=nil or t:find("quest",1,true)~=nil
         or t:find("claim reward",1,true)~=nil or t:find("поговор",1,true)~=nil
         or t:find("задани",1,true)~=nil
+end
+function Core.npcName(name)
+    if type(name)~="string" then return "" end
+    return (name:gsub("^Gifted ",""))
+end
+function Core.activeQuestNames(active)
+    local names={};local seen={}
+    for key,v in pairs(type(active)=="table" and active or {}) do
+        local name=type(v)=="table" and v.Name or type(v)=="string" and v or (v==true and type(key)=="string" and key)
+        if type(name)=="string" and not seen[name] then names[#names+1]=name;seen[name]=true end
+    end
+    table.sort(names);return names
+end
+function Core.questIdentity(quests)
+    if type(quests)~="table" then return "unavailable" end
+    local completed={}
+    for key,v in pairs(type(quests.Completed)=="table" and quests.Completed or {}) do
+        if v~=false then completed[#completed+1]=type(v)=="table" and (v.Name or tostring(key)) or type(v)=="string" and v or tostring(key) end
+    end
+    table.sort(completed)
+    return table.concat(Core.activeQuestNames(quests.Active),"|").."/"..table.concat(completed,"|")
+end
+function Core.goalStatus(plan,recipes,inventory)
+    local out={}
+    for _,item in ipairs(plan.Goals or {}) do
+        local recipe=recipes[item];local status={Automatic=recipe~=nil,Missing={}}
+        if recipe then
+            status.Honey=recipe.Cost
+            for key,n in pairs(recipe.Materials) do if (inventory[key] or 0)<n then status.Missing[key]=n-(inventory[key] or 0) end end
+        else status.Reason="Ручной шаг: рецепт или маршрут не подтверждён" end
+        out[item]=status
+    end
+    return out
 end
 function Core.upgradeRank(category,equipped,owned)
     local ranks=Core.ItemRanks[category];if not ranks then return nil end
@@ -331,20 +368,121 @@ function Core.stage(bees)
 end
 function Core.preset(name)
     local c=Core.defaults()
-    if name=="early_blue" or name=="early_red" then
-        local blue=name=="early_blue"
+    if name=="early_blue" or name=="early_red" or name=="blue_progression" or name=="red_progression" then
+        local blue=name=="early_blue" or name=="blue_progression"
+        c.Progression.Color=blue and "Blue" or "Red"
+        c.Progression.GearGoals=blue and {"Porcelain Dipper","Porcelain Port-O-Hive","Bubble Mask","Diamond Mask","Coconut Canister","Petal Belt","Tide Popper"}
+            or {"Porcelain Dipper","Porcelain Port-O-Hive","Fire Mask","Demon Mask","Coconut Canister","Petal Belt","Dark Scythe"}
+        c.Progression.DesiredBees=blue and {Music=3,Baby=2,Carpenter=3,Bubble=4,Frosty=3,Bucko=1,Commander=1,Looker=1,Ninja=1,Diamond=1,Tadpole=8,Buoyant=12}
+            or {Music=3,Baby=2,Carpenter=3,Riley=1,Rage=1,Commander=1,Looker=1,Shy=2,Fire=3,Precise=8,Spicy=10,Vector=2}
         c.Farm.Strategy=blue and "EarlyBlue" or "EarlyRed"
         c.Farm.Field=blue and "Blue Flower Field" or "Mushroom Field"
-        c.Quests.NPCWeights["Bucko Bee"]=blue and 70 or 0
-        c.Quests.NPCWeights["Riley Bee"]=blue and 0 or 70
+        c.Quests.NPCWeights["Bucko Bee"]=blue and 70 or 35
+        c.Quests.NPCWeights["Riley Bee"]=blue and 35 or 70
         c.Farm.Bubbles=blue;c.Farm.Flames=not blue
-        c.Hive.Eggs={"Basic"};c.Hive.Reroll=false;c.Hive.Feed=false;c.Quests.FeedForQuests=true
+        c.Hive.Eggs={"Basic"};c.Hive.Reroll=false;c.Hive.Feed=true;c.Quests.FeedForQuests=true
+        c.Hive.Reserves.Diamond=5;c.Hive.Reserves.Star=99;c.Hive.Reserves.Gold=5
+        c.Hive.Reserves.SuperSmoothie=99;c.Hive.Reserves.Glitter=100
+        c.Hive.Reserves.Glue=100;c.Hive.Reserves.Oil=150;c.Hive.Reserves.Enzymes=150
+        c.Hive.Reserves.BlueExtract=250;c.Hive.Reserves.RedExtract=250
+        c.Hive.Reserves.Stinger=500;c.Hive.Reserves.TropicalDrink=150
+        c.Quests.NPCSeconds=120;c.Toys.ScanSeconds=180;c.Hive.FeedInterval=120;c.Shop.Interval=120
+        c.Planters.Cycles=blue and {{Planter="Paper Planter",Fields={"Blue Flower Field","Bamboo Field","Pine Tree Forest"}}}
+            or {{Planter="Paper Planter",Fields={"Mushroom Field","Strawberry Field","Rose Field"}}}
+        c.Convert.AtPercent=blue and 92 or 85;c.Farm.Clouds=blue;c.Farm.Balloons=blue
         c.Shop.HoneyReserve=0;c.Shop.ReservePercent=15
+        c.Shop.MaxSinglePurchase=30000000000
     elseif name=="quests" then c.Quests.NPCSeconds=25;c.Farm.SwitchSeconds=20
     elseif name=="honey" then c.Farm.FieldMode="Best";c.Farm.Strategy="Honey";c.Combat.Enabled=false;c.Quests.Enabled=false
     elseif name=="manual_budget" then c.Shop.Enabled=false;c.Hive.Feed=false;c.Hive.Reroll=false;c.Quests.FeedForQuests=false
     elseif name~="balanced" then return nil,"Unknown preset" end
     return c
+end
+-- Evidence and policy are independent of Roblox/executor APIs.
+function Core.validServerStats(t)
+    return type(t)=="table" and Core.finite(t.Honey) and t.Honey>=0
+        and type(t.Eggs)=="table" and Core.equipmentName(t.EquippedCollector)~=nil
+        and Core.equipmentName(t.EquippedBackpack)~=nil
+end
+function Core.cellEvidence(serverOK,bee,visibleType,previous,sequence)
+    local occupied=type(visibleType)=="string" and visibleType~="" and visibleType~="Empty" and visibleType~="None"
+    if type(bee)=="table" and Core.equipmentName(bee.Type) then
+        return {Known=true,Bee=Core.copy(bee),Empty=false,Sequence=sequence}
+    end
+    local visibleEmpty=visibleType=="" or visibleType=="Empty" or visibleType=="None"
+    local candidate=serverOK and bee==nil and visibleEmpty and not occupied
+    local confirmed=candidate and previous and ((previous.Candidate and previous.Sequence<sequence) or previous.Empty)
+    return {Known=confirmed==true,Bee=occupied and {Type=visibleType} or nil,
+        Empty=confirmed==true,Candidate=candidate==true,Sequence=sequence}
+end
+function Core.reserveSpend(session,config,cost,honey,inventory,materials)
+    if not Core.canAfford(config,cost,honey,session.Spent,inventory,materials) then return false end
+    session.Spent=session.Spent+cost -- Charged before dispatch; ambiguous results never refund automatically.
+    return true
+end
+function Core.purchasePolicy(config,plan,item,materials,goalCost)
+    local policy=Core.copy(config)
+    if not config.Progression.Enabled or not config.Progression.ReserveForGoal then return policy end
+    local primary=plan and plan.Goals and plan.Goals[1]
+    if item==primary then
+        -- These materials were saved for this explicit goal, and may now be used for its recipe.
+        for key in pairs(materials or {}) do policy.Hive.Reserves[key]=0 end
+    elseif plan and (plan.Stage=="Spirit" or plan.Stage=="Specialize" or plan.Stage=="Endgame") and Core.finite(goalCost) then
+        policy.Shop.HoneyReserve=math.max(policy.Shop.HoneyReserve,goalCost)
+    end
+    return policy
+end
+function Core.questFingerprint(quests)
+    local function walk(t,depth)
+        if type(t)~="table" then return type(t)..":"..tostring(t) end
+        if depth==0 then return "depth-limit" end
+        local out={};for k,v in pairs(t) do if type(v)~="function" then out[#out+1]=tostring(k).."="..walk(v,depth-1) end end
+        table.sort(out);return "{"..table.concat(out,"|").."}"
+    end
+    return walk(quests,6)
+end
+function Core.plan(config,snapshot,stats,owned)
+    local s=snapshot or {};stats=stats or {};owned=owned or {}
+    local n=s.Bees or 0;local collector=Core.ItemRanks.Collector[s.Collector];local bag=Core.ItemRanks.Backpack[s.Backpack]
+    local counts,gifted={},{};local totalLevel,levels=0,0
+    for _,cell in ipairs(s.Cells or {}) do if cell.Bee then
+        local b=cell.Bee;local name=type(b.Type)=="string" and b.Type:gsub("Bee$","")
+        if name then counts[name]=(counts[name] or 0)+1;if b.Gifted==true then gifted[name]=true end end
+        local lv=tonumber(b.Lvl or b.Level);if lv then totalLevel=totalLevel+lv;levels=levels+1 end
+    end end
+    local unique=0;for _ in pairs(gifted) do unique=unique+1 end
+    local star=stats.StarAmulet or (type(stats.Amulets)=="table" and stats.Amulets.Star)
+    local starName=Core.equipmentName(star);local ssa=starName=="Supreme" or starName=="Supreme Star Amulet"
+    local stage="Starter"
+    if collector and bag then
+        if n>=35 and collector>=12 and bag>=10 then stage="Spirit"
+        elseif n>=25 and collector>=9 and bag>=7 then stage="Porcelain"
+        elseif n>=10 and collector>=3 then stage="Foundation" end
+        if ssa and n>=40 and collector>=12 and bag>=10 then stage="Specialize" end
+        if ssa and n>=45 and collector>=14 and bag>=10 then stage="Endgame" end
+    else stage="Unknown" end
+    local targets={Starter=3,Foundation=6,Porcelain=8,Spirit=10,Specialize=12,Endgame=15,Unknown=1}
+    local p={Stage=stage,Color=config.Progression.Color,SSA=ssa,GiftedTypes=unique,Bees=counts,
+        TargetLevel=math.min(targets[stage],config.Progression.MaxFeedLevel),MissingBees={},Goals={},
+        AverageLevel=levels>0 and totalLevel/levels or nil,Blockers={}}
+    p.Specialized=ssa and n>=40 and stage~="Unknown"
+    if config.Progression.PreserveMixedUntilSSA and not ssa then
+        p.Blockers[#p.Blockers+1]="SSA не подтверждён: сохраняем смешанный улей и уникальные gifted-типы"
+    end
+    local desired=p.Specialized and config.Progression.DesiredBees or {Music=2,Baby=1,Carpenter=2,Commander=1,Looker=1,Rage=1,Bucko=1,Riley=1}
+    for name,amount in pairs(desired) do if (counts[name] or 0)<amount then p.MissingBees[name]=amount-(counts[name] or 0) end end
+    for _,item in ipairs(config.Progression.GearGoals) do
+        local has=owned[item]==true or s.Collector==item or s.Backpack==item
+        local category=Core.ItemRanks.Collector[item] and "Collector" or Core.ItemRanks.Backpack[item] and "Backpack"
+        if category and Core.upgradeRank(category,s[category]) and Core.upgradeRank(category,s[category])>=Core.ItemRanks[category][item] then has=true end
+        if not has then p.Goals[#p.Goals+1]=item end
+    end
+    if stage=="Unknown" then p.Blockers[#p.Blockers+1]="Экипировка не распознана: траты и перестройка улья остановлены" end
+    if n>=25 and #(s.Cells or {})<=n and n<50 then p.Blockers[#p.Blockers+1]="Нужна новая ячейка улья: купить вручную в игре" end
+    p.NextGoal=p.Goals[1] or (n<25 and "Доступные ячейки, квесты и снаряжение" or "Квесты, уровни пчёл и материалы")
+    if p.AverageLevel and p.AverageLevel<p.TargetLevel then p.NextGoal="Уровень улья "..p.TargetLevel.."; затем "..p.NextGoal end
+    if stage=="Spirit" and not ssa then p.NextGoal="Spirit Bear / уникальные gifted-типы / SSA; "..p.NextGoal end
+    return p
 end
 return Core
 
@@ -379,10 +517,10 @@ function Runtime.new(Core,config,env)
         Generation=0,Connections={},Log={},Modules={},Busy={},Rate={},Next={},Blocked={},
         Snapshot={Inventory={},Bees=0,Tasks={}},SnapshotAt=-math.huge,Stats={},
         Profile="balanced",MemoryProfiles={},GearFloor={},TokenAttempts=setmetatable({},{__mode="k"}),
-        SparkleTargets={},SparkleAttempts=setmetatable({},{__mode="k"}),
+        SparkleTargets={},SparkleAttempts=setmetatable({},{__mode="k"}),CellEvidence={},RouteFailures={},FieldFailures={},Owned={},
         State={Toys={},PlanterSteps={},Consumables={}},Session={Spent=0,Food=0,Rerolls=0,
             Started=os.clock(),Earned=0,Tokens=0,Conversions=0,Deaths=0},
-        LastFieldAt=0,Field=nil,PatternStep=0,RotationIndex=1,LastRotation=os.clock(),
+        LastFieldAt=0,Field=nil,PatternStep=0,RotationIndex=1,LastRotation=os.clock(),LastMaintenanceAt=os.clock(),
         Status="Остановлен",TaskName="—",Errors=0,Retreating=false}
     local S={};app.Services=S
     for _,name in ipairs({"Players","ReplicatedStorage","TweenService","PathfindingService",
@@ -424,6 +562,7 @@ function Runtime.new(Core,config,env)
         if count>=6 then return false,"Too many calls in flight" end
         local token={done=false};self.Busy[key]=token
         task.spawn(function()
+            if ctx and not ctx:valid() then token.result={false,"cancelled"};token.done=true;self.Busy[key]=nil;return end
             token.result={self:identityCall(fn)};token.done=true
             if self.Busy[key]==token then self.Busy[key]=nil end
         end)
@@ -446,12 +585,13 @@ function Runtime.new(Core,config,env)
     }
     function app:module(name)
         if self.Modules[name]~=nil then return self.Modules[name] or nil end
+        if os.clock()<(self.Next["module:"..name] or 0) then return nil end
         local obj=S.ReplicatedStorage
         for _,part in ipairs(paths[name] or {name}) do obj=obj and obj:FindFirstChild(part) end
-        if not obj or not obj:IsA("ModuleScript") then self.Modules[name]=false;return nil end
+        if not obj or not obj:IsA("ModuleScript") then self.Next["module:"..name]=os.clock()+15;return nil end
         local ok,result=self:guard("require:"..name,function() return require(obj) end,8)
         if ok then self.Modules[name]=result;return result end
-        self.Modules[name]=false;self:block("module:"..name,tostring(result));return nil
+        self.Next["module:"..name]=os.clock()+30;self:block("module:"..name,tostring(result));return nil
     end
     function app:remote(name,args,ctx,gap)
         if ctx and not ctx:valid() then return false,"cancelled" end
@@ -462,6 +602,7 @@ function Runtime.new(Core,config,env)
         local events=S.ReplicatedStorage:FindFirstChild("Events")
         local event=events and events:FindFirstChild(name)
         local function send()
+            if ctx and not ctx:valid() then error("cancelled before dispatch") end
             if event and event:IsA("RemoteEvent") then event:FireServer(unpackArgs(args));return true end
             if event and event:IsA("RemoteFunction") then return event:InvokeServer(unpackArgs(args)) end
             local wrapper=self:module("Events")
@@ -471,6 +612,7 @@ function Runtime.new(Core,config,env)
             error("Missing remote/interface: "..name)
         end
         local ok,result=self:guard("remote:"..name,send,self.Config.General.RemoteTimeout,ctx)
+        if ok and result==false then ok=false;result="server rejected request" end
         if not ok then self:block("remote:"..name,tostring(result)) else self:clearBlock("remote:"..name) end
         return ok,result
     end
@@ -497,7 +639,8 @@ function Runtime.new(Core,config,env)
     end
     function app:start()
         if self.Unloaded then return false,"Script unloaded" end
-        self.Generation=self.Generation+1;self.Running=true;self.Errors=0;self.Status="Запуск";return true
+        if self.PendingTransaction then return false,"Неподтверждённая трата: проверь Диагностику и состояние в игре" end
+        self.Generation=self.Generation+1;self.Running=true;self.Errors=0;self.DigWatch=nil;self.Status="Запуск";return true
     end
     function app:setConfig(c,pause)
         local clean,err=Core.validate(c);if not clean then return false,err end
@@ -525,6 +668,12 @@ function Runtime.new(Core,config,env)
         if not dest or not ctx:valid() then return false end
         local _,h,r=self:character();if not r then return false end
         local target=dest;local distance=(target-r.Position).Magnitude
+        local routeKey=string.format("route:%d:%d:%d",math.floor(target.X/5),math.floor(target.Y/5),math.floor(target.Z/5))
+        if os.clock()<(self.RouteFailures[routeKey] or 0) then return false end
+        local function failed()
+            self.RouteFailures[routeKey]=os.clock()+self.Config.Progression.TravelRetry
+            self:block(routeKey,"Маршрут недоступен; повтор отложен");self:cancelMove();return false
+        end
         if distance<=self.Config.Travel.Tolerance then return true end
         self:cancelMove()
         local mode=localMove and "Walk" or self.Config.Travel.Mode
@@ -540,7 +689,7 @@ function Runtime.new(Core,config,env)
                 if (r.Position-target).Magnitude<=self.Config.Travel.Tolerance then tween:Cancel();self.Tween=nil;return true end
                 task.wait(0.08)
             end
-            tween:Cancel();self.Tween=nil;return false
+            tween:Cancel();self.Tween=nil;return failed()
         end
         local points={target}
         if not localMove and distance>25 then
@@ -548,7 +697,7 @@ function Runtime.new(Core,config,env)
             local ok=self:guard("path",function() path:ComputeAsync(r.Position,target) end,5,ctx)
             if ok and path.Status==Enum.PathStatus.Success then
                 points={};for _,p in ipairs(path:GetWaypoints()) do points[#points+1]=p end
-            end
+            else return failed() end
         end
         for _,p in ipairs(points) do
             if not ctx:valid() then break end
@@ -559,14 +708,15 @@ function Runtime.new(Core,config,env)
             while ctx:valid() and os.clock()<deadline and (r.Position-point).Magnitude>self.Config.Travel.Tolerance do
                 if (r.Position-last).Magnitude>1 then last=r.Position;lastMove=os.clock() end
                 if os.clock()-lastMove>self.Config.Travel.StuckSeconds then
-                    h.Jump=true;self:cancelMove();return false
+                    h.Jump=true;return failed()
                 end
                 task.wait(0.1)
             end
             if os.clock()>=deadline then break end
         end
         local reached=ctx:valid() and (r.Position-target).Magnitude<=self.Config.Travel.Tolerance+1
-        self:cancelMove();return reached
+        self:cancelMove();if reached then self:clearBlock(routeKey);return true end
+        return failed()
     end
     function app:ownHive()
         local ref=player:FindFirstChild("Honeycomb");local hive=value(ref)
@@ -583,22 +733,17 @@ function Runtime.new(Core,config,env)
         local hive=self:ownHive();local cells=hive and hive:FindFirstChild("Cells");local out={}
         local tools=self:module("StatTools")
         for _,cell in ipairs(cells and cells:GetChildren() or {}) do
-            local x,y=cell.Name:match("^C(%d+),(%d+)$")
+                local x,y=cell.Name:match("^C(%d+),(%d+)$")
             if x then
-                x,y=tonumber(x),tonumber(y);local bee,known
+                x,y=tonumber(x),tonumber(y);local bee,serverOK
                 if type(tools)=="table" and type(tools.GetBeeFile)=="function" and type(stats)=="table" then
                     local ok,b=self:identityCall(tools.GetBeeFile,stats,x,y)
-                    if ok and (b==nil or b==false or type(b)=="table") then bee=b or nil;known=true end
+                    if ok and (b==nil or type(b)=="table") then bee=b;serverOK=self.ServerStats==stats and self.LastServerAt and os.clock()-self.LastServerAt<8 end
                 end
-                if not known then
-                    local tag=cell:FindFirstChild("CellType") or cell:FindFirstChild("BeeType")
-                    local name=value(tag)
-                    if type(name)=="string" then
-                        known=true
-                        if name~="" and name~="Empty" and name~="None" then bee={Type=name} end
-                    end
-                end
-                out[#out+1]={X=x,Y=y,Known=known==true,Bee=bee,Cell=cell}
+                local tag=cell:FindFirstChild("CellType") or cell:FindFirstChild("BeeType")
+                local evidence=Core.cellEvidence(serverOK,bee,value(tag),self.CellEvidence[cell.Name],self.ServerSequence or 0)
+                self.CellEvidence[cell.Name]=evidence
+                out[#out+1]={X=x,Y=y,Known=evidence.Known,Bee=evidence.Bee,Empty=evidence.Empty,Cell=cell}
             end
         end
         table.sort(out,function(a,b) return a.Y==b.Y and a.X<b.X or a.Y<b.Y end)
@@ -609,7 +754,8 @@ function Runtime.new(Core,config,env)
         for _,p in ipairs(folder and folder:GetChildren() or {}) do
             if p:IsA("BasePart") then
                 local info=Core.FieldInfo[p.Name];local color=value(p:FindFirstChild("ColorGroup"))
-                out[#out+1]={Name=p.Name,Part=p,Color=color or (info and info[2]) or "White",MinBees=info and info[1]}
+                out[#out+1]={Name=p.Name,Part=p,Color=color or (info and info[2]) or "White",MinBees=info and info[1],
+                    Unreachable=os.clock()<(self.FieldFailures[p.Name] or 0)}
             end
         end;table.sort(out,function(a,b) return a.Name<b.Name end);return out
     end
@@ -632,14 +778,17 @@ function Runtime.new(Core,config,env)
         if type(q)~="table" or type(q.Get)~="function" or type(q.Progress)~="function" then
             self:block("quests","Quests.Get / Progress unavailable");return out
         end
-        for _,entry in pairs(get(stats,"Quests","Active") or {}) do
-            local name=type(entry)=="table" and entry.Name or type(entry)=="string" and entry
+        local failures=0
+        for _,name in ipairs(Core.activeQuestNames(get(stats,"Quests","Active"))) do
             if name then
                 local ok,data=self:identityCall(q.Get,q,name)
+                if not ok or type(data)~="table" then ok,data=self:identityCall(q.Get,name) end
                 local good,progress=self:identityCall(q.Progress,q,name,stats)
+                if not good or type(progress)~="table" then good,progress=self:identityCall(q.Progress,name,stats) end
+                if not ok or not good or type(data)~="table" or type(progress)~="table" then failures=failures+1 end
                 if ok and good and type(data)=="table" and type(progress)=="table" and not data.Hidden
                     and (self.Config.Quests.Repeatable or not data.Repeatable)
-                    and (self.Config.Quests.NPCWeights[data.NPC] or 0)>0
+                    and (self.Config.Quests.NPCWeights[Core.npcName(data.NPC)] or 0)>0
                     and (self.Config.Quests.Focus=="" or name==self.Config.Quests.Focus) then
                     for i,t in ipairs(type(data.Tasks)=="table" and data.Tasks or {}) do
                         local p=progress[i];local fraction=type(p)=="table" and tonumber(p[1])
@@ -648,7 +797,7 @@ function Runtime.new(Core,config,env)
                             if type(description)=="function" then
                                 local good,text=self:identityCall(description,stats);description=good and text or ""
                             end
-                            local taskInfo={Name=name,NPC=data.NPC,Type=t.Type,Zone=t.Zone,Color=t.Color,
+                            local taskInfo={Name=name,NPC=Core.npcName(data.NPC),Type=t.Type,Zone=t.Zone,Color=t.Color,
                                 MonsterType=t.MonsterType,Item=t.Item,Toy=t.Toy,Amount=t.Amount,
                                 Done=tonumber(p[2]) or 0,Description=type(description)=="string" and description or ""}
                             out[#out+1]=taskInfo
@@ -657,7 +806,30 @@ function Runtime.new(Core,config,env)
                 end
             end
         end
-        self:clearBlock("quests");return out
+        if failures>0 then self:block("quests","Не удалось прочитать "..failures.." активных заданий; экспортируй диагностику")
+        else self:clearBlock("quests") end
+        return out
+    end
+    function app:authoritative(ctx)
+        local ok,stats=self:remote("RetrievePlayerStats",{},ctx,0.2)
+        if not ok or not Core.validServerStats(stats) then
+            self:block("server-stats","Нет подтверждённого снимка сервера: траты запрещены")
+            return false
+        end
+        self.ServerStats=stats;self.ServerSequence=(self.ServerSequence or 0)+1;self.LastServerAt=os.clock()
+        self:clearBlock("server-stats");self.SnapshotAt=-math.huge;self:refresh(true)
+        return true
+    end
+    function app:beginMutation(label,ctx,cost,materials,policy)
+        if not ctx:valid() or self.PendingTransaction then return false end
+        if self.Progress and self.Progress.Stage=="Unknown" then self:block("transaction","Экипировка не распознана: изменения остановлены");return false end
+        if not self.LastServerAt or os.clock()-self.LastServerAt>3 then
+            self:block("transaction","Снимок сервера устарел; операция отменена");return false
+        end
+        if cost and not Core.reserveSpend(self.Session,policy or self.Config,cost,self.Snapshot.Honey,self.Snapshot.Inventory,materials) then return false end
+        self.PendingTransaction={Label=label,Cost=cost or 0,Sequence=self.ServerSequence,At=os.time()}
+        self:saveState() -- Retain budget and ambiguous operation across re-injection.
+        return true
     end
     function app:refresh(force)
         if not force and os.clock()-self.SnapshotAt<self.Config.General.StatsInterval then return self.Snapshot end
@@ -667,12 +839,9 @@ function Runtime.new(Core,config,env)
             local ok,s=self:identityCall(cache.Get,cache)
             if ok and type(s)=="table" then stats=s end
         end
-        if not stats and os.clock()-(self.LastStatsRequest or -100)>5 then
-            self.LastStatsRequest=os.clock()
-            local ok,s=self:remote("RetrievePlayerStats",{},nil,5)
-            if ok and type(s)=="table" then stats=s end
-        end
-        if stats then self.LastDataAt=os.clock();self.StatsReads=(self.StatsReads or 0)+1 end
+        if self.ServerStats and self.LastServerAt and os.clock()-self.LastServerAt<=8 then stats=self.ServerStats end
+        -- Reading a client cache never advances authoritative freshness.
+        if stats==self.ServerStats and self.LastServerAt then self.LastDataAt=self.LastServerAt end
         stats=stats or self.Stats;self.Stats=stats
         local core=player:FindFirstChild("CoreStats")
         local function stat(name)
@@ -696,15 +865,17 @@ function Runtime.new(Core,config,env)
             if type(k)=="string" and Core.finite(v) then inventory[k]=v end
         end
         local honey=stat("Honey");local total=get(stats,"Totals","Honey")
-        if Core.finite(honey) then
-            if self.LastHoney and honey<self.LastHoney then self.Session.Spent=self.Session.Spent+self.LastHoney-honey end
-            self.LastHoney=honey
-        end
+        if Core.finite(honey) then self.LastHoney=honey end
         if Core.finite(total) then self.InitialTotal=self.InitialTotal or total;self.Session.Earned=math.max(0,total-self.InitialTotal) end
         self.Snapshot={Honey=honey,TotalHoney=total,Pollen=pollen,Capacity=capacity,Inventory=inventory,
             Bees=count,Cells=cells,AverageLevel=levels>0 and totalLevel/levels or nil,
             Collector=Core.equipmentName(stats.EquippedCollector),Backpack=Core.equipmentName(stats.EquippedBackpack),Tasks=self:readQuests(stats)}
         self.ProgressStage=Core.stage(count)
+        if self.Config.Progression.Enabled then
+            self.Progress=Core.plan(self.Config,self.Snapshot,stats,self.Owned or {})
+            self.Progress.GoalStatus=Core.goalStatus(self.Progress,self.GoalRecipes or {},inventory)
+            self.ProgressStage=self.Progress.Stage;self.NextGoal=self.Progress.NextGoal
+        end
         for _,category in ipairs({"Collector","Backpack"}) do
             local rank=Core.upgradeRank(category,self.Snapshot[category])
             if rank then self.GearFloor[category]=math.max(self.GearFloor[category] or 0,rank) end
@@ -719,14 +890,32 @@ function Runtime.new(Core,config,env)
     end
     function app:verify(label,ctx,send,predicate)
         local ok,err=send()
-        if not ok then self:log("INFO",label..": "..tostring(err));return false end
-        local untilTime=os.clock()+5
+        if not ok then
+            self:log("ERROR",label..": "..tostring(err))
+            if self.PendingTransaction then self:pause("Операция не подтверждена; проверь состояние в игре") end
+            return false
+        end
+        local untilTime=os.clock()+8
         while ctx:valid() and os.clock()<untilTime do
-            ctx:wait(0.4);self:refresh(true)
-            if predicate() then self:log("OK",label);return true end
+            if not ctx:wait(0.5) then break end
+            if self:authoritative(ctx) and predicate() then
+                self.PendingTransaction=nil;self:saveState();self:log("OK",label);return true
+            end
         end
         self:log("INFO",label..": sent, result not confirmed by game state")
+        if self.PendingTransaction then self:pause("Результат траты неизвестен; повтор запрещён") end
         return false
+    end
+    function app:useInventory(item,ctx,predicate,minimum)
+        if not self:authoritative(ctx) then return false end
+        local before=self.Snapshot.Inventory[item] or 0
+        if before<=math.max(self.Config.Hive.Reserves[item] or 0,minimum or 0) then return false end
+        if not self:beginMutation("Использование "..item,ctx) then return false end
+        return self:verify("Использование "..item,ctx,function()
+            return self:remote("PlayerActivesCommand",{{Name=item}},ctx,1)
+        end,function()
+            return (self.Snapshot.Inventory[item] or 0)<before and (not predicate or predicate())
+        end)
     end
     function app:dig(ctx)
         if not ctx:valid() or not self:due("dig",self.Config.Farm.DigSeconds) then return end
@@ -740,7 +929,19 @@ function Runtime.new(Core,config,env)
             if event and event:IsA("RemoteEvent") then event:FireServer()
             else tool:Activate() end
         end)
-        if ok then self:clearBlock("dig") else self:block("dig",tostring(err)) end
+        if not ok then self:block("dig",tostring(err));return end
+        self.DigCommands=(self.DigCommands or 0)+1
+        local core=player:FindFirstChild("CoreStats");local pollen=value(core and core:FindFirstChild("Pollen"))
+        if Core.finite(pollen) and not self:shouldConvert() then
+            local w=self.DigWatch
+            if not w or pollen~=w.Pollen then
+                if w and pollen>w.Pollen then self.DigGrowth=(self.DigGrowth or 0)+1;self:clearBlock("dig") end
+                self.DigWatch={Pollen=pollen,At=os.clock(),Commands=self.DigCommands}
+            elseif os.clock()-w.At>25 and self.DigCommands-w.Commands>=8 then
+                self:block("dig","Команды отправляются, но пыльца не растёт 25 секунд")
+                self:pause("Сбор не подтверждён; проверь инструмент и поле")
+            end
+        end
     end
     function app:tokens(ctx,center,radius,field,seconds)
         if not self.Config.Tokens.Enabled then return false end
@@ -798,8 +999,8 @@ function Runtime.new(Core,config,env)
         local s=self:refresh();local cfg=self.Config.Convert
         if cfg.MicroConverters and (s.Inventory["Micro-Converter"] or 0)>cfg.MicroReserve and self:due("micro",cfg.MicroInterval) then
             local before=s.Pollen
-            local ok=self:remote("PlayerActivesCommand",{{Name="Micro-Converter"}},ctx,1)
-            if ok then ctx:wait(1);self:refresh(true);if self.Snapshot.Pollen and self.Snapshot.Pollen<before then return end end
+            if self:useInventory("Micro-Converter",ctx,function() return self.Snapshot.Pollen and self.Snapshot.Pollen<before end,cfg.MicroReserve) then return end
+            if self.PendingTransaction then return end
         end
         local dest=self:hivePosition();if not dest then self:block("convert","Hive position unavailable");return end
         if not self:move(dest,ctx) then return end
@@ -830,26 +1031,35 @@ function Runtime.new(Core,config,env)
     function app:nextNPC()
         local folder=workspace:FindFirstChild("NPCs");local best,weight
         for _,npc in ipairs(folder and folder:GetChildren() or {}) do
-            local w=self.Config.Quests.NPCWeights[npc.Name] or 0
-            local min=Core.NPCMinBees[npc.Name]
+            local key=Core.npcName(npc.Name)
+            local w=self.Config.Quests.NPCWeights[key] or 0
+            local score=w+math.min(1000,os.clock()-((self.NPCLast or {})[npc.Name] or 0))/10
+            local min=Core.NPCMinBees[key]
             local platform=npc:FindFirstChild("Platform")
             local alert=platform and platform:FindFirstChild("AlertPos")
             local gui=alert and alert:FindFirstChild("AlertGui")
             local imageLabel=gui and gui:FindFirstChildWhichIsA("ImageLabel",true)
             if w>0 and min and self.Snapshot.Bees>=min and imageLabel and imageLabel.ImageTransparency<0.1
-                and os.clock()>(self.Next["npc:"..npc.Name] or 0) and (not weight or w>weight) then best,weight=npc,w end
+                and os.clock()>(self.Next["npc:"..npc.Name] or 0) and (not weight or score>weight) then best,weight=npc,score end
         end;return best
     end
     function app:click(button,alternate)
         if not button or not button:IsA("GuiButton") or not button.Visible then return false end
-        local event=alternate and button.Activated or button.MouseButton1Click
+        local ancestor=button.Parent
+        while ancestor do
+            if ancestor:IsA("GuiObject") and not ancestor.Visible then return false end
+            if ancestor:IsA("ScreenGui") and not ancestor.Enabled then return false end
+            ancestor=ancestor.Parent
+        end
+        local mode=type(alternate)=="number" and alternate or (alternate and 1 or 0)
+        local event=mode==1 and button.Activated or button.MouseButton1Click
         local signal=env.firesignal or firesignal
-        if type(signal)=="function" then
+        if mode<2 and type(signal)=="function" then
             local ok=pcall(signal,event)
             if ok then return true end
         end
         local connections=env.getconnections or getconnections
-        if type(connections)=="function" then
+        if mode<3 and type(connections)=="function" then
             local ok,list=pcall(connections,event);local called=false
             if ok and type(list)=="table" then for _,connection in ipairs(list) do
                 if connection.Enabled~=false and type(connection.Function)=="function" then
@@ -872,12 +1082,19 @@ function Runtime.new(Core,config,env)
         return ok
     end
     function app:talk(npc,ctx)
+        self.NPCLast=self.NPCLast or {};self.NPCLast[npc.Name]=os.clock()
         self.Next["npc:"..npc.Name]=os.clock()+self.Config.Quests.NPCSeconds
         local pos=position(npc:FindFirstChild("Platform"));if not pos or not self:move(pos+Vector3.new(0,3,0),ctx) then return end
+        if not self:authoritative(ctx) then return end
+        local beforeQuests=Core.questIdentity(self.Stats.Quests)
         local mod=self:module("NPCs")
         if type(mod)~="table" or type(mod.ButtonEffect)~="function" then self:block("npc","Activatables.NPCs.ButtonEffect unavailable");return end
         local ok,err=self:guard("npc-dialog",function() return mod.ButtonEffect(player,npc) end,6,ctx)
-        if not ok then self:block("npc",tostring(err));return end
+        if not ok then
+            local screen=player.PlayerGui:FindFirstChild("ScreenGui");local dialog=screen and screen:FindFirstChild("NPC")
+            -- Some implementations wait for dialogue completion inside ButtonEffect.
+            if not (dialog and dialog.Visible and ctx:valid()) then self:block("npc",tostring(err));return end
+        end
         ctx:wait(0.4)
         local deadline=os.clock()+self.Config.Quests.DialogTimeout
         local seen=false;local lastText;local changedAt=os.clock()
@@ -899,11 +1116,12 @@ function Runtime.new(Core,config,env)
                     end
                 end end
                 local target=choice or (not hasOptions and dialog:FindFirstChild("ButtonOverlay",true))
-                if not target or not self:click(target,os.clock()-changedAt>2 and math.floor(os.clock()*4)%2==0) then
+                local mode=math.min(3,math.floor((os.clock()-changedAt)/2))
+                if not target or not self:click(target,mode) then
                     self:block("npc","Не удалось продолжить диалог: "..npc.Name)
                     self:pause("Диалог требует выбора; проверь диагностику");return
                 end
-            elseif seen then self:clearBlock("npc");self:log("OK","Диалог завершён: "..npc.Name);break end
+            elseif seen then break end
             ctx:wait(0.15)
         end
         local screen=player.PlayerGui:FindFirstChild("ScreenGui");local dialog=screen and screen:FindFirstChild("NPC")
@@ -912,12 +1130,23 @@ function Runtime.new(Core,config,env)
             self:block("npc","Диалог не закрылся за отведённое время: "..npc.Name)
             self:pause("Незавершённый диалог; автоматизация остановлена")
         end
+        if seen and not (dialog and dialog.Visible) then
+            local confirmed=false
+            for _=1,4 do
+                if not ctx:wait(0.5) then break end
+                if self:authoritative(ctx) and Core.questIdentity(self.Stats.Quests)~=beforeQuests then confirmed=true;break end
+            end
+            if confirmed then self:clearBlock("npc");self:log("OK","Изменение квестов подтверждено: "..npc.Name)
+            else self:block("npc","Окно закрылось, но изменение квестов не подтверждено: "..npc.Name);self.Next["npc:"..npc.Name]=os.clock()+300 end
+        end
+        if not seen then self:block("npc","Открытие окна диалога не подтверждено: "..npc.Name);self.Next["npc:"..npc.Name]=os.clock()+300 end
         self:refresh(true)
     end
     function app:hatch(ctx)
+        if not self:authoritative(ctx) then return end
         local s=self.Snapshot;local target
         if s.Bees>=self.Config.Hive.TargetBees then return end
-        for _,c in ipairs(s.Cells) do if c.Known and not c.Bee then target=c;break end end
+        for _,c in ipairs(s.Cells) do if c.Known and c.Empty and not c.Bee then target=c;break end end
         if not target then
             self:block("hatch","No confirmed empty cell; new hive-slot purchases require a separate verified binding");return
         end
@@ -925,14 +1154,26 @@ function Runtime.new(Core,config,env)
             local count=s.Inventory[egg] or 0
             if count>(self.Config.Hive.Reserves[egg] or 0) then
                 local dest=self:hivePosition();if not dest or not self:move(dest,ctx) then return end
+                if not self:authoritative(ctx) then return end
+                local empty=false
+                for _,c in ipairs(self.Snapshot.Cells) do if c.X==target.X and c.Y==target.Y and c.Empty then empty=true end end
+                if not empty or (self.Snapshot.Inventory[egg] or 0)<= (self.Config.Hive.Reserves[egg] or 0) then return end
+                count=self.Snapshot.Inventory[egg]
+                if not self:beginMutation("Вылупление "..egg,ctx) then return end
                 self:verify("Вылупление "..egg,ctx,function()
                     return self:remote("ConstructHiveCellFromEgg",{target.X,target.Y,egg},ctx,2)
-                end,function() return (self.Snapshot.Inventory[egg] or 0)<count end)
+                end,function()
+                    for _,c in ipairs(self.Snapshot.Cells) do
+                        if c.X==target.X and c.Y==target.Y then return c.Known and c.Bee~=nil and (self.Snapshot.Inventory[egg] or 0)<count end
+                    end
+                    return false
+                end)
                 return
             end
         end
     end
     function app:feed(ctx,questTask)
+        if not self:authoritative(ctx) then return end
         local cfg=self.Config.Hive;local s=self.Snapshot
         local item=questTask and questTask.Item or cfg.Food
         if type(item)~="string" then return end
@@ -947,16 +1188,31 @@ function Runtime.new(Core,config,env)
         local best,bestLevel
         for _,c in ipairs(s.Cells) do
             local lv=c.Bee and tonumber(c.Bee.Lvl or c.Bee.Level)
-            if lv and (questTask or lv<cfg.TargetLevel) and (not bestLevel or lv<bestLevel) then best,bestLevel=c,lv end
+            local targetLevel=self.Config.Progression.Enabled and self.Progress and self.Progress.TargetLevel or cfg.TargetLevel
+            if lv and (questTask or lv<targetLevel) and (not bestLevel or lv<bestLevel) then best,bestLevel=c,lv end
         end
         if not best then return end
         local dest=self:hivePosition();if not dest or not self:move(dest,ctx) then return end
+        if not self:authoritative(ctx) then return end
+        count=self.Snapshot.Inventory[item] or 0
+        local currentCell
+        for _,cell in ipairs(self.Snapshot.Cells) do if cell.X==best.X and cell.Y==best.Y then currentCell=cell end end
+        if not currentCell or not currentCell.Known or not currentCell.Bee or currentCell.Bee.Type~=best.Bee.Type then return end
+        local level=tonumber(currentCell.Bee.Lvl or currentCell.Bee.Level)
+        local target=self.Config.Progression.Enabled and self.Progress and self.Progress.TargetLevel or cfg.TargetLevel
+        if not questTask and (not level or level>=target) then return end
+        n=math.min(n,math.floor(count-reserve),math.floor(cfg.MaxFoodSession-self.Session.Food));if n<1 then return end
+        if not self:beginMutation("Кормление "..item,ctx) then return end
+        self.Session.Food=self.Session.Food+n;self:saveState()
         local ok=self:verify("Кормление "..item.." x"..n,ctx,function()
             return self:remote("ConstructHiveCellFromEgg",{best.X,best.Y,item,n,false},ctx,2)
         end,function() return (self.Snapshot.Inventory[item] or 0)<count end)
-        if ok then self.Session.Food=self.Session.Food+n end
     end
     function app:reroll(ctx)
+        if not self:authoritative(ctx) then return end
+        if self.Config.Progression.PreserveMixedUntilSSA and not (self.Progress and self.Progress.Specialized) then
+            self:block("reroll","Перестройка смешанного улья до подтверждения SSA отключена");return
+        end
         local cfg=self.Config.Hive;local s=self.Snapshot
         if self.Session.Rerolls>=cfg.RerollMaxSession or (s.Inventory.RoyalJelly or 0)<=(cfg.Reserves.RoyalJelly or 0) then return end
         local types=self:module("BeeTypes");local counts={}
@@ -969,10 +1225,19 @@ function Runtime.new(Core,config,env)
                 if type(types)=="table" and type(types.Get)=="function" then local ok,d=pcall(types.Get,b.Type);if ok then data=d end end
                 if data and (data.Rarity=="Common" or data.Rarity=="Rare") then
                     local before=s.Inventory.RoyalJelly;local pos=self:hivePosition();if not pos or not self:move(pos,ctx) then return end
+                    if not self:authoritative(ctx) then return end
+                    local stillValid=false
+                    for _,cell in ipairs(self.Snapshot.Cells) do
+                        local bee=cell.Bee
+                        if cell.X==c.X and cell.Y==c.Y and bee and bee.Type==b.Type and bee.Gifted==false then stillValid=true end
+                    end
+                    if not stillValid or (self.Snapshot.Inventory.RoyalJelly or 0)<=(cfg.Reserves.RoyalJelly or 0) then return end
+                    if not self:beginMutation("Royal Jelly",ctx) then return end
+                    self.Session.Rerolls=self.Session.Rerolls+1;self:saveState()
                     local ok=self:verify("Royal Jelly: "..b.Type,ctx,function()
                         return self:remote("ConstructHiveCellFromEgg",{c.X,c.Y,"RoyalJelly"},ctx,2)
                     end,function() return (self.Snapshot.Inventory.RoyalJelly or 0)<before end)
-                    if ok then self.Session.Rerolls=self.Session.Rerolls+1 end;return
+                    return
                 end
             end
         end
@@ -1015,94 +1280,154 @@ function Runtime.new(Core,config,env)
         end
         return nil
     end
+    function app:recipe(item,category)
+        local mod=self:module(category=="Eggs" and "EggTypes" or category=="Collector" and "Collectors" or category=="Backpack" and "Backpacks" or "Accessories")
+        if type(mod)~="table" then return nil end
+        local data
+        if type(mod.Get)=="function" then local ok,d=self:identityCall(mod.Get,item);if ok then data=d end end
+        if type(data)~="table" and type(mod.GetTypes)=="function" then
+            local ok,t=self:identityCall(mod.GetTypes);if ok and type(t)=="table" then data=t[item] end
+        end
+        if type(data)~="table" then return nil end
+        local price=data.Cost or data.Price or data.HoneyCost;local dynamic=type(price)=="function"
+        if dynamic then local ok,v=self:identityCall(price,self.Stats);if not ok then return nil end;price=v end
+        if category=="Eggs" and not dynamic then return nil end
+        local materials={};local complete=type(price)=="table"
+        if complete then
+            for key,n in pairs(price) do
+                if type(key)~="string" or not Core.finite(n) or n<0 then return nil end
+                if key~="Honey" then materials[key]=n end
+            end
+            price=price.Honey
+        end
+        if not Core.finite(price) or price<=0 then return nil end
+        local complex=category=="Accessory" or item=="Porcelain Port-O-Hive" or item=="Coconut Canister" or item=="Petal Wand" or item=="Tide Popper" or item=="Dark Scythe"
+        if complex and not complete then return nil end
+        return {Cost=price,Materials=materials,Slot=data.Slot}
+    end
+    function app:ownedEquipment(item,category)
+        local pkg=self:module(category.."Package")
+        if type(pkg)~="table" or type(pkg.PlayerHas)~="function" then return nil end
+        local ok,result=self:identityCall(pkg.PlayerHas,{Type=item},self.Stats)
+        if ok and type(result)=="boolean" then self.Owned[item]=result;return result end
+        return nil
+    end
+    function app:equippedItem(category,slot)
+        if category=="Accessory" then return Core.equipmentName(get(self.Stats,"EquippedAccessories",slot)) end
+        return self.Snapshot[category]
+    end
+    function app:equipConfirmed(item,category,slot,ctx)
+        if not self:authoritative(ctx) or self:ownedEquipment(item,category)~=true then return false end
+        return self:verify("Надеть "..item,ctx,function()
+            return self:remote("ItemPackageEvent",{"Equip",{Type=item,Category=category,Mute=true}},ctx,1)
+        end,function() return self:equippedItem(category,slot)==item end)
+    end
     function app:shop(ctx)
-        local s=self.Snapshot;local cfg=self.Config.Shop
-        local ranks={}
+        if not self:authoritative(ctx) or self.PendingTransaction then return end
+        local s=self.Snapshot;local cfg=self.Config.Shop;local owned={};self.Owned=owned
+        local entries=self:catalog()
+        local recommendations={
+            {Item="Honey Mask",Category="Accessory",Rank=4,MinBees=25},
+            {Item="Bubble Mask",Category="Accessory",Rank=4,MinBees=15},
+            {Item="Fire Mask",Category="Accessory",Rank=4,MinBees=15},
+            {Item="Diamond Mask",Category="Accessory",Rank=6,MinBees=35},
+            {Item="Demon Mask",Category="Accessory",Rank=6,MinBees=35},
+            {Item="Coconut Canister",Category="Backpack",Rank=11,MinBees=35},
+            {Item="Petal Wand",Category="Collector",Rank=13,MinBees=35},
+            {Item="Tide Popper",Category="Collector",Rank=14,MinBees=40},
+            {Item="Dark Scythe",Category="Collector",Rank=14,MinBees=40}}
+        for _,e in ipairs(recommendations) do
+            if Core.contains(self.Config.Progression.GearGoals,e.Item) then entries[#entries+1]=e end
+        end
         for _,category in ipairs({"Collector","Backpack"}) do
-            local owned={};local pkg=self:module(category.."Package")
-            if type(pkg)=="table" and type(pkg.PlayerHas)=="function" then
-                for item in pairs(Core.ItemRanks[category]) do
-                    local ok,has=self:identityCall(pkg.PlayerHas,{Type=item},self.Stats)
-                    if ok and has==true then owned[item]=true end
+            for item in pairs(Core.ItemRanks[category]) do owned[item]=self:ownedEquipment(item,category) end
+        end
+        for _,e in ipairs(entries) do if e.Category=="Accessory" then owned[e.Item]=self:ownedEquipment(e.Item,e.Category) end end
+        self.Progress=Core.plan(self.Config,s,self.Stats,owned);self.NextGoal=self.Progress.NextGoal
+        local goalCost;self.Progress.GoalStatus={};self.GoalRecipes={}
+        for _,item in ipairs(self.Progress.Goals) do
+            local entry;for _,e in ipairs(entries) do if e.Item==item then entry=e;break end end
+            local recipe=entry and self:recipe(item,entry.Category)
+            local status={Automatic=entry~=nil and recipe~=nil,Missing={}}
+            if recipe then
+                self.GoalRecipes[item]=recipe
+                status.Honey=recipe.Cost
+                for key,n in pairs(recipe.Materials) do
+                    if (s.Inventory[key] or 0)<n then status.Missing[key]=n-(s.Inventory[key] or 0) end
+                end
+                if item==self.Progress.Goals[1] then goalCost=recipe.Cost end
+            else status.Reason="Нужна ручная покупка/проверка рецепта или специального доступа" end
+            self.Progress.GoalStatus[item]=status
+        end
+        -- Equip the best confirmed owned item first, never the first low-rank item in the catalogue.
+        for _,category in ipairs({"Collector","Backpack"}) do
+            local ranks=Core.ItemRanks[category];local current=ranks[s[category]]
+            if current then
+                local bestOwned,bestRank=nil,current
+                for item,rank in pairs(ranks) do if owned[item]==true and rank>bestRank and rank>=(self.GearFloor[category] or 0) then bestOwned,bestRank=item,rank end end
+                if bestOwned then self:equipConfirmed(bestOwned,category,nil,ctx);return end
+            end
+        end
+        local ownedAccessory
+        for _,e in ipairs(entries) do if e.Category=="Accessory" and owned[e.Item]==true then
+            local recipe=self:recipe(e.Item,e.Category)
+            local current=recipe and self:equippedItem(e.Category,recipe.Slot)
+            local rank=current and Core.AccessoryRanks[current]
+            if not current and recipe and recipe.Slot and type(self.Stats.EquippedAccessories)=="table" then rank=0 end
+            if rank and (e.Rank>rank or (e.Rank==rank and self.Progress.Goals[1]==e.Item and current~=e.Item)) and (not ownedAccessory or e.Rank>ownedAccessory.Entry.Rank) then ownedAccessory={Entry=e,Recipe=recipe} end
+        end end
+        if ownedAccessory then local e=ownedAccessory.Entry;self:equipConfirmed(e.Item,e.Category,ownedAccessory.Recipe.Slot,ctx);return end
+        local best;local bestScore=-math.huge
+        for _,e in ipairs(entries) do
+            local recipe=self:recipe(e.Item,e.Category)
+            local current=self:equippedItem(e.Category,recipe and recipe.Slot)
+            local ranks=Core.ItemRanks[e.Category] or Core.AccessoryRanks
+            local rank=current and ranks[current]
+            if not current and e.Category=="Accessory" and recipe and recipe.Slot and type(self.Stats.EquippedAccessories)=="table" then rank=0 end
+            if e.Category~="Accessory" and rank then rank=math.max(rank,self.GearFloor[e.Category] or 0) end
+            if rank and (e.Rank>rank or (e.Category=="Accessory" and e.Rank==rank and self.Progress.Goals[1]==e.Item and current~=e.Item)) and s.Bees>=e.MinBees then
+                if owned[e.Item]==false and recipe and Core.canAfford(Core.purchasePolicy(self.Config,self.Progress,e.Item,recipe.Materials,goalCost),recipe.Cost,s.Honey,self.Session.Spent,s.Inventory,recipe.Materials) then
+                    local score=e.Rank-rank
+                    if self.Progress.Goals[1]==e.Item then score=score+100 end
+                    if score>bestScore then best,bestScore={Entry=e,Recipe=recipe},score end
                 end
             end
-            ranks[category]=Core.upgradeRank(category,s[category],owned)
-            if ranks[category] then ranks[category]=math.max(ranks[category],self.GearFloor[category] or 0) end
-            if not ranks[category] then self:block("gear:"..category,"Неизвестная экипировка: покупки категории остановлены")
-            else self:clearBlock("gear:"..category) end
         end
-        local equipped={Collector=s.Collector,Backpack=s.Backpack}
-        for _,entry in ipairs(self:catalog()) do
-            if equipped[entry.Category]==entry.Item and ranks[entry.Category]==nil then ranks[entry.Category]=entry.Rank end
-        end
-        local possible,nextGoal
-        for _,p in ipairs(self:catalog()) do
-            local rank=ranks[p.Category]
-            if p.Category=="Accessory" then
-                local types=self:module("Accessories");local data
-                if types and type(types.Get)=="function" then local ok,d=pcall(types.Get,p.Item);if ok then data=d end end
-                local slot=data and data.Slot
-                if slot then
-                    local current=get(self.Stats,"EquippedAccessories",slot);equipped.Accessory=current
-                    if not current or current=="" then rank=0
-                    elseif current==p.Item then rank=p.Rank
-                    else
-                        rank=Core.AccessoryRanks[current]
-                        for _,entry in ipairs(self:catalog()) do if entry.Category=="Accessory" and entry.Item==current then rank=entry.Rank end end
-                    end
-                end
+        if best then
+            local e=best.Entry
+            local pos=self:shopPosition(e.Item)
+            if cfg.VisitShop and (not pos or not self:move(pos,ctx)) then
+                self:block("shop-route","Магазин "..e.Item.." не найден/недоступен; купить вручную");return
             end
-            if rank and rank<p.Rank and s.Bees>=p.MinBees then
-                nextGoal=nextGoal or p.Item
-                local live=self:modulePrice(p.Item,p.Category)
-                local price=live or (cfg.AllowEstimatedGearPrice and p.Cost)
-                if price and price<=p.Cost and Core.canAfford(self.Config,price,s.Honey,self.Session.Spent,s.Inventory,p.Materials) then possible={p=p,price=price};break end
-            end
-        end
-        self.NextGoal=nextGoal or "Каталог пройден / проверь текущие квесты и свой план покупок"
-        if possible then
-            local p=possible.p;local before=s.Honey
-            if cfg.VisitShop then
-                local pos=self:shopPosition(p.Item)
-                if pos and not self:move(pos,ctx) then return end
-            end
-            self:log("INFO","Покупка "..p.Item.."; оценка "..Core.format(possible.price))
+            if not self:authoritative(ctx) then return end
+            local quote=self:recipe(e.Item,e.Category)
+            if e.Category=="Accessory" and (not quote or not quote.Slot or type(self.Stats.EquippedAccessories)~="table") then return end
+            local current=self:equippedItem(e.Category,quote and quote.Slot)
+            local ranks=Core.ItemRanks[e.Category] or Core.AccessoryRanks
+            local currentRank=current and ranks[current]
+            if not quote or (current and not currentRank) or (currentRank and currentRank>e.Rank) or current==e.Item then return end
+            if self:ownedEquipment(e.Item,e.Category)~=false then return end
+            local policy=Core.purchasePolicy(self.Config,self.Progress,e.Item,quote.Materials,goalCost)
+            if not self:beginMutation("Покупка "..e.Item,ctx,quote.Cost,quote.Materials,policy) then return end
             self.Next.shop=os.clock()+120
-            self:verify("Покупка "..p.Item,ctx,function()
-                local ok,err=self:remote("ItemPackageEvent",{"Purchase",{Type=p.Item,Category=p.Category,Mute=true,Amount=1}},ctx,3)
-                if not ok then return false,err end
-                if not ctx:wait(1) then return false,"cancelled" end
-                return self:remote("ItemPackageEvent",{"Equip",{Type=p.Item,Category=p.Category,Mute=true}},ctx,1)
-            end,function()
-                if (p.Category=="Collector" and self.Snapshot.Collector==p.Item)
-                    or (p.Category=="Backpack" and self.Snapshot.Backpack==p.Item) then return true end
-                local pkg=self:module(p.Category.."Package")
-                if type(pkg)=="table" and type(pkg.PlayerHas)=="function" then
-                    local ok,owned=self:identityCall(pkg.PlayerHas,{Type=p.Item},self.Stats);return ok and owned==true
-                end
-                return false
-            end)
+            local bought=self:verify("Покупка "..e.Item,ctx,function()
+                return self:remote("ItemPackageEvent",{"Purchase",{Type=e.Item,Category=e.Category,Amount=1,Mute=true}},ctx,1)
+            end,function() return self:ownedEquipment(e.Item,e.Category)==true end)
+            if bought and ctx:valid() then self:equipConfirmed(e.Item,e.Category,quote.Slot,ctx) end
             return
         end
         if cfg.BuyBasicEggs and s.Bees<self.Config.Hive.TargetBees and (s.Inventory.Basic or 0)<cfg.EggStock then
-            local hasEmpty=false;for _,cell in ipairs(s.Cells) do if cell.Known and not cell.Bee then hasEmpty=true;break end end
-            if not hasEmpty then return end
-            local price=self:modulePrice("Basic","Eggs")
-            if not price and cfg.EggPriceOverride>0 then price=cfg.EggPriceOverride end
-            if not price then
-                price=10000000
-                self:block("egg-price","Live price unavailable: budgeting at the documented 10M price ceiling. EggPriceOverride is an explicit estimate.")
-            else self:clearBlock("egg-price") end
-            if price<=cfg.MaxEggPrice and Core.canAfford(self.Config,price,s.Honey,self.Session.Spent,s.Inventory) then
-                if cfg.VisitShop then
-                    local pos=self:shopPosition("Basic Egg") or self:shopPosition("Basic")
-                    if pos and not self:move(pos,ctx) then return end
-                end
-                local before=s.Inventory.Basic or 0
-                self:verify("Покупка Basic Egg",ctx,function()
-                    return self:remote("ItemPackageEvent",{"Purchase",{Type="Basic",Category="Eggs",Amount=1,Mute=true}},ctx,3)
-                end,function() return (self.Snapshot.Inventory.Basic or 0)>before end)
-            end
+            local empty=false;for _,cell in ipairs(s.Cells) do if cell.Known and cell.Empty and not cell.Bee then empty=true end end
+            if not empty then return end
+            if not self:authoritative(ctx) then return end
+            local quote=self:recipe("Basic","Eggs")
+            if not quote then self:block("egg-price","Текущая цена яйца не подтверждена: покупка вручную");return end
+            if quote.Cost>cfg.MaxEggPrice then return end
+            local before=self.Snapshot.Inventory.Basic or 0
+            if not self:beginMutation("Basic Egg",ctx,quote.Cost,quote.Materials) then return end
+            self:verify("Покупка Basic Egg",ctx,function()
+                return self:remote("ItemPackageEvent",{"Purchase",{Type="Basic",Category="Eggs",Amount=1,Mute=true}},ctx,1)
+            end,function() return (self.Snapshot.Inventory.Basic or 0)>before end)
         end
     end
     function app:toyReady(name)
@@ -1117,7 +1442,7 @@ function Runtime.new(Core,config,env)
         local m=self:module("ToyActivation")
         if type(m)~="table" or type(m.ButtonText)~="function" then self:block("toys","Toy readiness interface unavailable");return false end
         local ok,_,color=self:identityCall(m.ButtonText,nil,toy)
-        return ok and (color==nil or tostring(color)~="Red"),toy
+        return ok and color~=nil and tostring(color)~="Red",toy
     end
     function app:useToy(name,ctx)
         local ready,toy=self:toyReady(name);if not ready then return end
@@ -1192,8 +1517,15 @@ function Runtime.new(Core,config,env)
                 if not occupied and field and Core.fieldScore(self.Config,field,self.Snapshot.Bees,{})
                     and (self.Snapshot.Inventory[eggKey] or 0)>(self.Config.Hive.Reserves[eggKey] or 0) then
                     if self:move(field.Part.Position+Vector3.new(0,self.Config.Travel.Height,0),ctx) then
-                        self:remote("PlayerActivesCommand",{{Name=data.DisplayName or cycle.Planter}},ctx,2);ctx:wait(1)
-                        self:log("INFO","Посадка запрошена: "..cycle.Planter.." / "..fieldName)
+                        if not self:authoritative(ctx) then return end
+                        local before=self.Snapshot.Inventory[eggKey] or 0
+                        if before<=(self.Config.Hive.Reserves[eggKey] or 0) or not self:beginMutation("Посадка "..cycle.Planter,ctx) then return end
+                        self:verify("Посадка "..cycle.Planter,ctx,function()
+                            return self:remote("PlayerActivesCommand",{{Name=data.DisplayName or cycle.Planter}},ctx,2)
+                        end,function()
+                            local list=self:minePlanters()
+                            return list and #list>#mine and (self.Snapshot.Inventory[eggKey] or 0)<before
+                        end)
                     end;return
                 end
             end
@@ -1251,10 +1583,7 @@ function Runtime.new(Core,config,env)
             if (not r.Field or r.Field=="" or (self.Field and self.Field.Name==r.Field))
                 and (s.Inventory[r.Item] or 0)>math.max(r.Reserve,self.Config.Hive.Reserves[r.Item] or 0)
                 and os.time()-(self.State.Consumables[r.Item] or 0)>=r.Every then
-                local before=s.Inventory[r.Item]
-                local ok=self:verify("Расходник: "..r.Item,ctx,function()
-                    return self:remote("PlayerActivesCommand",{{Name=r.Item}},ctx,1)
-                end,function() return (self.Snapshot.Inventory[r.Item] or 0)<before end)
+                local ok=self:useInventory(r.Item,ctx,nil,r.Reserve)
                 self.State.Consumables[r.Item]=os.time()+(ok and 0 or 120);return
             end
         end
@@ -1334,13 +1663,15 @@ function Runtime.new(Core,config,env)
         if not self.Field or not self.Field.Part.Parent or os.clock()-self.LastFieldAt>c.Farm.SwitchSeconds then
             local f=Core.selectField(c,self:fields(),s.Bees,s.Tasks,self.RotationIndex)
             if not f then self:block("field","No accessible selected field; check exclusions and bee count");return end
-            if not self.Field or f.Name~=self.Field.Name then self.PatternStep=0;self:log("INFO","Поле: "..f.Name) end
+            if not self.Field or f.Name~=self.Field.Name then self.PatternStep=0;self.DigWatch=nil;self:log("INFO","Поле: "..f.Name) end
             self.Field=f;self.LastFieldAt=os.clock()
         end
         local field=self.Field;local _,_,root=self:character();if not root then return end
         self.Status="Фарм: "..field.Name
         if not self:atField(root.Position,field,-2) then
-            if not self:move(field.Part.Position+Vector3.new(0,c.Travel.Height,0),ctx) then return end
+            if not self:move(field.Part.Position+Vector3.new(0,c.Travel.Height,0),ctx) then
+                self.FieldFailures[field.Name]=os.clock()+c.Progression.TravelRetry;self.Field=nil;return
+            end
         end
         if c.Farm.Sprinklers and self:due("sprinkler:"..field.Name,c.Farm.SprinklerSeconds) then
             self:remote("PlayerActivesCommand",{{Name="Sprinkler Builder"}},ctx,2)
@@ -1349,7 +1680,7 @@ function Runtime.new(Core,config,env)
         if c.Quests.Goo and (s.Inventory.Gumdrops or 0)>(c.Hive.Reserves.Gumdrops or 0) then
             for _,t in ipairs(s.Tasks) do
                 if t.Type=="Collect Goo" and (not t.Zone or t.Zone==field.Name) and self:due("goo",c.Consumables.GumdropsInterval) then
-                    self:remote("PlayerActivesCommand",{{Name="Gumdrops"}},ctx,1);break
+                    self:useInventory("Gumdrops",ctx);break
                 end
             end
         end
@@ -1457,9 +1788,10 @@ function Runtime.new(Core,config,env)
         return pcall(api.setclipboard,text)
     end
     function app:saveState()
-        if self.Config.General.SaveRuntime and self.HasFiles then
+        if self.HasFiles then
             self:writeJSON(self.RootPath.."/runtime.json",{Version=1,Toys=self.State.Toys,
-                PlanterSteps=self.State.PlanterSteps,Consumables=self.State.Consumables})
+                PlanterSteps=self.State.PlanterSteps,Consumables=self.State.Consumables,
+                Ledger={Spent=self.Session.Spent,Food=self.Session.Food,Rerolls=self.Session.Rerolls},Pending=self.PendingTransaction})
         end
     end
     function app:diagnostics()
@@ -1467,7 +1799,10 @@ function Runtime.new(Core,config,env)
             Files=self.HasFiles,Clipboard=type(api.setclipboard)=="function",Modules={},Remotes={},
             Blocked=Core.copy(self.Blocked),StatShape={},Fields={},Bees=self.Snapshot.Bees,
             Pollen=self.Snapshot.Pollen,Capacity=self.Snapshot.Capacity,Collector=self.Snapshot.Collector,
-            Backpack=self.Snapshot.Backpack,Cells={},Log=Core.copy(self.Log)}
+            Backpack=self.Snapshot.Backpack,Cells={},Log=Core.copy(self.Log),Progress=Core.copy(self.Progress),
+            ServerSequence=self.ServerSequence,ServerAge=self.LastServerAt and os.clock()-self.LastServerAt,
+            Pending=Core.copy(self.PendingTransaction),Ledger={Spent=self.Session.Spent,Food=self.Session.Food,Rerolls=self.Session.Rerolls},
+            DigCommands=self.DigCommands,DigGrowth=self.DigGrowth}
         local function shape(t,depth)
             if type(t)~="table" or depth<=0 then return type(t) end
             local out={};local count=0
@@ -1498,6 +1833,12 @@ function Runtime.new(Core,config,env)
         self.Modules={};self.Blocked={};self.SnapshotAt=-math.huge;self.Field=nil
         self:log("INFO","Интерфейсы будут проверены повторно")
     end
+    function app:acknowledgeTransaction()
+        self:pause("Проверка состояния")
+        if not self:authoritative(nil) then return false,"Нет снимка сервера" end
+        self.PendingTransaction=nil;self:saveState()
+        return true,"Блокировка снята после твоей проверки. Счётчики расходов сохранены; нажми Старт"
+    end
     function app:unload()
         if self.Unloaded then return end
         self:pause("Выгружен");self:saveState();self.Unloaded=true
@@ -1507,44 +1848,50 @@ function Runtime.new(Core,config,env)
     function app:chooseTask()
         local c,s=self.Config,self.Snapshot;local _,h=self:character()
         if not h then return nil end
+        if self.PendingTransaction then self:pause("Неподтверждённая трата: проверь результат в игре");return nil end
         if self.Retreating or h.Health/h.MaxHealth*100<c.Combat.RetreatPercent then return "retreat",30,true end
         if c.Hive.Claim and not self:ownHive() and self:due("claim",10) then return "claim",35 end
         if self:shouldConvert() and self:due("convert",3) then return "convert",c.Convert.Timeout+30 end
-        local fresh=self.LastDataAt and os.clock()-self.LastDataAt<=math.max(15,c.General.StatsInterval*2)
+        local fresh=self.LastServerAt and os.clock()-self.LastServerAt<=8
         if fresh then self:clearBlock("stats-freshness")
-        else self:block("stats-freshness","Inventory/wallet data stale; spending and hive changes paused") end
-        if c.Quests.Enabled and c.Quests.Accept then local npc=self:nextNPC();if npc then return "npc",c.Quests.DialogTimeout+c.Travel.Timeout+5,false,npc end end
+        else self:block("stats-freshness","Нет свежего снимка сервера: изменения инвентаря остановлены") end
+        if c.Farm.Enabled and os.clock()-(self.LastMaintenanceAt or os.clock())<c.Progression.FarmWindow then return "farm",c.Travel.Timeout+6 end
+        local candidates={}
+        local function offer(name,seconds,key,interval,payload)
+            if os.clock()>=(self.Next[key] or 0) then
+                candidates[#candidates+1]={Name=name,Seconds=seconds,Key=key,Interval=interval,Payload=payload}
+            end
+        end
+        if c.Quests.Enabled and c.Quests.Accept then local npc=self:nextNPC();if npc then offer("npc",c.Quests.DialogTimeout+c.Travel.Timeout+15,"npc-scan",10,npc) end end
         local hatchable=false
         if s.Bees<c.Hive.TargetBees then for _,cell in ipairs(s.Cells or {}) do
-            if cell.Known and not cell.Bee then for _,egg in ipairs(c.Hive.Eggs) do
+            if cell.Known and cell.Empty and not cell.Bee then for _,egg in ipairs(c.Hive.Eggs) do
                 if (s.Inventory[egg] or 0)>(c.Hive.Reserves[egg] or 0) then hatchable=true end
             end end
         end end
-        if fresh and c.Hive.Hatch and hatchable and self:due("hatch",12) then return "hatch",35 end
-        if fresh and (self.StatsReads or 0)>=2 and c.Shop.Enabled and self:due("shop",c.Shop.Interval) then return "shop",35 end
-        if fresh and c.Quests.Enabled and c.Quests.FeedForQuests and self:due("questFeed",c.Hive.FeedInterval) then
-            for _,t in ipairs(s.Tasks) do
-                if t.Type=="Use Items" and t.Description:find("Feed",1,true) then return "feed",35,false,t end
-            end
+        if fresh and c.Hive.Hatch and hatchable then offer("hatch",60,"hatch",30) end
+        if fresh and c.Shop.Enabled then offer("shop",90,"shop",c.Shop.Interval) end
+        local food=(s.Inventory[c.Hive.Food] or 0)>(c.Hive.Reserves[c.Hive.Food] or 0)
+        local target=c.Progression.Enabled and self.Progress and self.Progress.TargetLevel or c.Hive.TargetLevel
+        if fresh and c.Hive.Feed and food and s.AverageLevel and s.AverageLevel<target and self.Session.Food<c.Hive.MaxFoodSession then offer("feed",60,"feed",c.Hive.FeedInterval) end
+        if fresh and c.Quests.Enabled and c.Quests.FeedForQuests then
+            for _,t in ipairs(s.Tasks) do if t.Type=="Use Items" and t.Description:find("Feed",1,true) and (s.Inventory[t.Item] or 0)>(c.Hive.Reserves[t.Item] or 0) then offer("feed",60,"questFeed",c.Hive.FeedInterval,t);break end end
         end
-        if fresh and c.Hive.Feed and self:due("feed",c.Hive.FeedInterval) then return "feed",35 end
-        if fresh and c.Hive.Reroll and self:due("reroll",c.Hive.RerollInterval) then return "reroll",35 end
-        if fresh and c.Planters.Enabled and self:due("planters",c.Planters.CheckSeconds) then return "planters",60 end
-        if c.Toys.Enabled and self:due("toys",c.Toys.ScanSeconds) then
-            if c.Quests.Enabled and c.Quests.UseToys then
-                for _,t in ipairs(s.Tasks) do
-                    if t.Type=="Use Toy" and type(t.Toy)=="string" and self:toyReady(t.Toy)
-                        and os.clock()>(self.Next["toy:"..t.Toy] or 0) then return "toy",40,false,t.Toy end
-                end
-            end
-            for _,name in ipairs(keys(c.Toys.Cooldowns)) do
-                if self:toyReady(name) and os.clock()>(self.Next["toy:"..name] or 0) then return "toy",40,false,name end
-            end
+        if fresh and c.Hive.Reroll then offer("reroll",60,"reroll",c.Hive.RerollInterval) end
+        if fresh and c.Planters.Enabled then offer("planters",60,"planters",c.Planters.CheckSeconds) end
+        if c.Toys.Enabled and os.clock()>=(self.Next.toys or 0) then
+            for _,name in ipairs(keys(c.Toys.Cooldowns)) do if self:toyReady(name) and os.clock()>(self.Next["toy:"..name] or 0) then offer("toy",60,"toys",c.Toys.ScanSeconds,name);break end end
         end
-        if c.Combat.Enabled and self:due("combat-scan",8) then
-            local target=self:nextMonster();if target then return "combat",c.Combat.MaxSeconds+c.Travel.Timeout+8,false,target end
+        if c.Combat.Enabled and os.clock()>=(self.Next.combat or 0) then local monster=self:nextMonster();if monster then offer("combat",c.Combat.MaxSeconds+c.Travel.Timeout+10,"combat",30,monster) end end
+        if fresh and c.Consumables.Enabled then offer("consume",20,"consume",c.Consumables.Interval) end
+        self.ServiceLast=self.ServiceLast or {}
+        table.sort(candidates,function(a,b) local x,y=self.ServiceLast[a.Name] or -1,self.ServiceLast[b.Name] or -1;if x==y then return a.Name<b.Name end;return x<y end)
+        local selected=candidates[1]
+        if selected then
+            self.ServiceLast[selected.Name]=os.clock();self.LastMaintenanceAt=os.clock();self.DigWatch=nil
+            self.Next[selected.Key]=os.clock()+selected.Interval
+            return selected.Name,selected.Seconds,false,selected.Payload
         end
-        if fresh and c.Consumables.Enabled and self:due("consume",c.Consumables.Interval) then return "consume",15 end
         if c.Farm.Enabled then return "farm",c.Travel.Timeout+6 end
         return nil
     end
@@ -1552,6 +1899,10 @@ function Runtime.new(Core,config,env)
         self:ensureFolders()
         local state=self:readJSON(self.RootPath.."/runtime.json")
         if type(state)=="table" and state.Version==1 then
+            if type(state.Ledger)=="table" then for _,key in ipairs({"Spent","Food","Rerolls"}) do
+                local n=state.Ledger[key];if Core.finite(n) and n>=0 then self.Session[key]=n end
+            end end
+            if type(state.Pending)=="table" and type(state.Pending.Label)=="string" then self.PendingTransaction=state.Pending end
             for _,name in ipairs({"Toys","PlanterSteps","Consumables"}) do
                 local t=state[name];local count=0
                 if type(t)=="table" then for k,v in pairs(t) do
@@ -1566,7 +1917,7 @@ function Runtime.new(Core,config,env)
         end
         local last=self:readJSON(self.RootPath.."/last-profile.json")
         if last and Core.profileName(last.Name) then self:load(last.Name) end
-        for _,name in ipairs({"balanced","early_blue","early_red","quests","honey","manual_budget"}) do
+        for _,name in ipairs({"balanced","early_blue","early_red","blue_progression","red_progression","quests","honey","manual_budget"}) do
             self.MemoryProfiles[name]=Core.envelope(Core.preset(name),name)
         end
         self.Connections[#self.Connections+1]=player.Idled:Connect(function()
@@ -1588,6 +1939,7 @@ function Runtime.new(Core,config,env)
                 if self.Running then
                     local ok,err=xpcall(function()
                         if self:character() then
+                            if self:due("authoritative",5) then self:authoritative(self:context(15)) end
                             self:refresh();local name,seconds,ignoreHealth,payload=self:chooseTask()
                             self.TaskName=name or "Ожидание"
                             if name then
@@ -1724,7 +2076,7 @@ function UI.new(Core,app)
     status.Position=UDim2.fromOffset(14,579);status.Size=UDim2.fromOffset(912,42);status.TextColor3=colors.Muted
     local titles={General="Общее",Travel="Передвижение",Farm="Фарм и поля",Convert="Конвертация",Tokens="Токены",
         Quests="Квесты",Hive="Пчёлы",Shop="Покупки",Toys="Игрушки",Combat="Монстры",
-        Planters="Плантёры",Consumables="Расходники"}
+        Planters="Плантёры",Consumables="Расходники",Progression="План развития"}
     local labels={Enabled="Включено",AutoStart="Старт при загрузке",TickSeconds="Пауза цикла, сек.",
         StatsInterval="Обновление данных, сек.",RemoteTimeout="Таймаут запроса, сек.",
         AntiIdle="Защита от простоя",UIKey="Клавиша меню",PanicKey="Клавиша остановки",
@@ -1752,7 +2104,10 @@ function UI.new(Core,app)
         CustomPlan="Свои покупки",VisitShop="Подходить к найденному магазину",Cooldowns="Выбранные игрушки: кулдауны, сек.",
         QuestOnly="Только монстры для квестов",RetreatPercent="Уходить при здоровье, %",
         Allowed="Разрешённые монстры",Cycles="Циклы посадки",HarvestPercent="Сбор при росте, %",
-        MaxActive="Одновременно плантёров",Rules="Правила расходников"}
+        MaxActive="Одновременно плантёров",Rules="Правила расходников",Color="Направление улья",
+        FarmWindow="Фарм между поездками, сек.",TravelRetry="Повтор недоступного маршрута, сек.",
+        MaxFeedLevel="Потолок уровня кормления",PreserveMixedUntilSSA="Смешанный улей до SSA",
+        DesiredBees="Целевые типы после SSA",GearGoals="Порядок целей снаряжения",ReserveForGoal="Копить на следующую цель"}
     local currentPage="Обзор";local showPage
     local dashboard,logBox,profileName,editor,editorTitle,editorApply
     local function clearBody()
@@ -1840,11 +2195,11 @@ function UI.new(Core,app)
             or "Файловый API недоступен: профили хранятся в памяти; экспортируй JSON для сохранения.",12)
         info.Size=UDim2.new(1,-8,0,42);info.TextColor3=colors.Muted
         local fresh=row(listFrame,46)
-        local blue=button(fresh,"Новый синий профиль",215,function()
-            local ok,err=app:applyPreset("early_blue");if ok then showPage("Конфиги") end;return ok,err
+        local blue=button(fresh,"Синяя прокачка 2.0",215,function()
+            local ok,err=app:applyPreset("blue_progression");if ok then showPage("Конфиги") end;return ok,err
         end,colors.Blue);blue.Position=UDim2.fromOffset(8,7)
-        local red=button(fresh,"Новый красный профиль",215,function()
-            local ok,err=app:applyPreset("early_red");if ok then showPage("Конфиги") end;return ok,err
+        local red=button(fresh,"Красная прокачка 2.0",215,function()
+            local ok,err=app:applyPreset("red_progression");if ok then showPage("Конфиги") end;return ok,err
         end,colors.Bad);red.Position=UDim2.fromOffset(231,7)
         local controls=row(listFrame,86)
         profileName=textbox(controls,"Имя: letters_digits_-",app.Profile,240);profileName.Position=UDim2.fromOffset(10,8)
@@ -1877,6 +2232,8 @@ function UI.new(Core,app)
         currentPage=page;clearBody()
         if Core.Schema[page] then settingsPage(page)
         elseif page=="Конфиги" then profilesPage()
+        elseif page=="Цели аккаунта" then
+            showEditor("Цели, недостающие пчёлы и ограничения",http:JSONEncode(app.Progress or {}),nil)
         elseif page=="Диагностика" then
             showEditor("Диагностика — текстовый отчёт",app:diagnostics(),nil)
         else
@@ -1892,10 +2249,16 @@ function UI.new(Core,app)
             local reset=button(controls,"Сброс статистики",175,function()
                 app:resetDisplayStats();return true,"Статистика сброшена; лимиты расходов сохранены"
             end);reset.Position=UDim2.fromOffset(467,6)
+            local recovery=row(listFrame,70)
+            local goals=button(recovery,"Цели аккаунта",180,function() showPage("Цели аккаунта");return true end,colors.Blue);goals.Position=UDim2.fromOffset(8,6)
+            local acknowledge=button(recovery,"Я проверил результат в игре",270,function() return app:acknowledgeTransaction() end,colors.Bad)
+            acknowledge.Position=UDim2.fromOffset(196,6)
+            local note=label(recovery,"Красная кнопка снимает блокировку неизвестной операции после твоей проверки. Учтённые расходы не обнуляются.",11)
+            note.Position=UDim2.fromOffset(8,41);note.Size=UDim2.new(1,-16,0,25)
             logBox=label(listFrame,"",12);logBox.Size=UDim2.new(1,-12,0,400);logBox.TextYAlignment=Enum.TextYAlignment.Top;logBox.TextColor3=colors.Muted
         end
     end
-    local pages={"Обзор","Конфиги","General","Travel","Farm","Convert","Tokens","Quests","Hive","Shop","Toys","Combat","Planters","Consumables","Диагностика"}
+    local pages={"Обзор","Конфиги","Цели аккаунта","Progression","General","Travel","Farm","Convert","Tokens","Quests","Hive","Shop","Toys","Combat","Planters","Consumables","Диагностика"}
     for i,page in ipairs(pages) do local b=button(nav,titles[page] or page,149,function() showPage(page);return true end);b.LayoutOrder=i end
     app.UIRefresh=function() showPage(currentPage=="JSON" and "Конфиги" or currentPage) end
     showPage("Обзор")
@@ -1959,6 +2322,7 @@ public.ApplyPreset=function(name) local ok,err=app:applyPreset(name);if ok and a
 public.ListProfiles=function() return app:listProfiles() end
 public.Diagnostics=function() return app:diagnostics() end
 public.ResetStats=function() app:resetDisplayStats() end
+public.Progress=function() return Core.copy(app.Progress or {}) end
 public.Rescan=function() app:pause("Повторная проверка API");app:rescan() end
 Env.BSSAutoProgress=public
 UI.new(Core,app)

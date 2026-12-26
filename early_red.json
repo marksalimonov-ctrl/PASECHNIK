@@ -26,7 +26,7 @@
       "Rules": {}
     },
     "Convert": {
-      "AtPercent": 95,
+      "AtPercent": 85,
       "BalloonSeconds": 0,
       "Enabled": true,
       "MicroConverters": false,
@@ -87,9 +87,9 @@
       "Eggs": [
         "Basic"
       ],
-      "Feed": false,
+      "Feed": true,
       "FeedBatch": 5,
-      "FeedInterval": 15,
+      "FeedInterval": 120,
       "Food": "Treat",
       "Hatch": true,
       "KeepTypes": {
@@ -106,15 +106,22 @@
       "RerollInterval": 10,
       "RerollMaxSession": 20,
       "Reserves": {
+        "BlueExtract": 250,
         "Diamond": 5,
-        "Glitter": 25,
+        "Enzymes": 150,
+        "Glitter": 100,
+        "Glue": 100,
         "Gold": 5,
+        "Oil": 150,
+        "RedExtract": 250,
         "RoyalJelly": 0,
         "Star": 99,
         "StarJelly": 10,
+        "Stinger": 500,
         "SuperSmoothie": 99,
         "Ticket": 500,
-        "Treat": 100
+        "Treat": 100,
+        "TropicalDrink": 150
       },
       "TargetBees": 50,
       "TargetLevel": 7
@@ -124,22 +131,48 @@
       "Cycles": [
         {
           "Fields": [
-            "Sunflower Field",
-            "Dandelion Field"
+            "Mushroom Field",
+            "Strawberry Field",
+            "Rose Field"
           ],
           "Planter": "Paper Planter"
-        },
-        {
-          "Fields": [
-            "Blue Flower Field",
-            "Clover Field"
-          ],
-          "Planter": "Plastic Planter"
         }
       ],
       "Enabled": false,
       "HarvestPercent": 100,
       "MaxActive": 3
+    },
+    "Progression": {
+      "Color": "Red",
+      "DesiredBees": {
+        "Baby": 2,
+        "Carpenter": 3,
+        "Commander": 1,
+        "Fire": 3,
+        "Looker": 1,
+        "Music": 3,
+        "Precise": 8,
+        "Rage": 1,
+        "Riley": 1,
+        "Shy": 2,
+        "Spicy": 10,
+        "Vector": 2
+      },
+      "Enabled": true,
+      "FarmWindow": 90,
+      "GearGoals": [
+        "Porcelain Dipper",
+        "Porcelain Port-O-Hive",
+        "Fire Mask",
+        "Demon Mask",
+        "Coconut Canister",
+        "Petal Belt",
+        "Dark Scythe"
+      ],
+      "MaxFeedLevel": 15,
+      "PreserveMixedUntilSSA": true,
+      "ReserveForGoal": true,
+      "TravelRetry": 180
     },
     "Quests": {
       "Accept": true,
@@ -148,11 +181,11 @@
       "FeedForQuests": true,
       "Focus": "",
       "Goo": false,
-      "NPCSeconds": 40,
+      "NPCSeconds": 120,
       "NPCWeights": {
         "Black Bear": 100,
         "Brown Bear": 55,
-        "Bucko Bee": 0,
+        "Bucko Bee": 35,
         "Mother Bear": 70,
         "Onett": 80,
         "Panda Bear": 65,
@@ -165,17 +198,17 @@
       "UseToys": true
     },
     "Shop": {
-      "AllowEstimatedGearPrice": true,
+      "AllowEstimatedGearPrice": false,
       "BuyBasicEggs": true,
       "CustomPlan": {},
       "EggPriceOverride": 0,
       "EggStock": 1,
       "Enabled": true,
       "HoneyReserve": 0,
-      "Interval": 20,
+      "Interval": 120,
       "MaxEggPrice": 10000000,
       "MaxSessionHoney": 0,
-      "MaxSinglePurchase": 300000000,
+      "MaxSinglePurchase": 30000000000,
       "ReservePercent": 15,
       "VisitShop": true
     },
@@ -208,7 +241,7 @@
         "Treat Dispenser": 0,
         "Wealth Clock": 5
       },
-      "ScanSeconds": 35
+      "ScanSeconds": 180
     },
     "Travel": {
       "Height": 3,

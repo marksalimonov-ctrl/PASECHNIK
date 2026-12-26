@@ -142,6 +142,23 @@
       "HarvestPercent": 100,
       "MaxActive": 3
     },
+    "Progression": {
+      "Color": "Mixed",
+      "DesiredBees": {},
+      "Enabled": true,
+      "FarmWindow": 90,
+      "GearGoals": [
+        "Porcelain Dipper",
+        "Porcelain Port-O-Hive",
+        "Honey Mask",
+        "Coconut Canister",
+        "Petal Belt"
+      ],
+      "MaxFeedLevel": 15,
+      "PreserveMixedUntilSSA": true,
+      "ReserveForGoal": true,
+      "TravelRetry": 180
+    },
     "Quests": {
       "Accept": true,
       "DialogTimeout": 45,
@@ -166,7 +183,7 @@
       "UseToys": true
     },
     "Shop": {
-      "AllowEstimatedGearPrice": true,
+      "AllowEstimatedGearPrice": false,
       "BuyBasicEggs": true,
       "CustomPlan": {},
       "EggPriceOverride": 0,
