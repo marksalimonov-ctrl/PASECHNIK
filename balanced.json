@@ -1,0 +1,223 @@
+{
+  "Config": {
+    "Combat": {
+      "Allowed": [
+        "Ladybug",
+        "Rhino",
+        "Rhino Beetle",
+        "Spider",
+        "Scorpion",
+        "Mantis"
+      ],
+      "Enabled": true,
+      "LootSeconds": 5,
+      "MaxSeconds": 45,
+      "MinAverageLevel": 3,
+      "MinBees": 5,
+      "QuestOnly": true,
+      "ResumePercent": 80,
+      "RetreatPercent": 35,
+      "RetrySeconds": 180
+    },
+    "Consumables": {
+      "Enabled": false,
+      "GumdropsInterval": 3,
+      "Interval": 30,
+      "Rules": {}
+    },
+    "Convert": {
+      "AtPercent": 95,
+      "BalloonSeconds": 0,
+      "Enabled": true,
+      "MicroConverters": false,
+      "MicroInterval": 30,
+      "MicroReserve": 20,
+      "ResumePercent": 2,
+      "StallSeconds": 25,
+      "Timeout": 180
+    },
+    "Farm": {
+      "Balloons": false,
+      "Bubbles": true,
+      "Clouds": false,
+      "DigSeconds": 0.8,
+      "Enabled": true,
+      "Exclude": [
+        "Stump Field",
+        "Coconut Field",
+        "Pepper Patch",
+        "Ant Field"
+      ],
+      "Field": "Dandelion Field",
+      "FieldMode": "Quest",
+      "Flames": false,
+      "LaneSpacing": 7,
+      "MinBees": {},
+      "Pattern": "Snake",
+      "Radius": 22,
+      "Rotation": [
+        "Dandelion Field",
+        "Sunflower Field",
+        "Clover Field"
+      ],
+      "RotationSeconds": 600,
+      "SprinklerSeconds": 300,
+      "Sprinklers": true,
+      "Strategy": "Balanced",
+      "SwitchSeconds": 35,
+      "Weights": {}
+    },
+    "General": {
+      "AntiIdle": true,
+      "AutoStart": false,
+      "ErrorPauseAfter": 6,
+      "PanicKey": "F8",
+      "RemoteTimeout": 12,
+      "RuntimeSaveSeconds": 60,
+      "SaveRuntime": true,
+      "StatsInterval": 1,
+      "TickSeconds": 0.3,
+      "UIKey": "RightShift"
+    },
+    "Hive": {
+      "Claim": true,
+      "Eggs": [
+        "Basic",
+        "Silver"
+      ],
+      "Feed": true,
+      "FeedBatch": 5,
+      "FeedInterval": 15,
+      "Food": "Treat",
+      "Hatch": true,
+      "KeepTypes": {
+        "Basic": 1,
+        "Brave": 1
+      },
+      "MaxFoodSession": 5000,
+      "PreserveGifted": true,
+      "ReplaceTypes": [
+        "Basic",
+        "Brave"
+      ],
+      "Reroll": false,
+      "RerollInterval": 10,
+      "RerollMaxSession": 20,
+      "Reserves": {
+        "Diamond": 5,
+        "Glitter": 25,
+        "Gold": 5,
+        "RoyalJelly": 0,
+        "Star": 99,
+        "StarJelly": 10,
+        "SuperSmoothie": 99,
+        "Ticket": 500,
+        "Treat": 100
+      },
+      "TargetBees": 25,
+      "TargetLevel": 7
+    },
+    "Planters": {
+      "CheckSeconds": 45,
+      "Cycles": [
+        {
+          "Fields": [
+            "Sunflower Field",
+            "Dandelion Field"
+          ],
+          "Planter": "Paper Planter"
+        },
+        {
+          "Fields": [
+            "Blue Flower Field",
+            "Clover Field"
+          ],
+          "Planter": "Plastic Planter"
+        }
+      ],
+      "Enabled": false,
+      "HarvestPercent": 100,
+      "MaxActive": 3
+    },
+    "Quests": {
+      "Accept": true,
+      "DialogTimeout": 18,
+      "Enabled": true,
+      "FeedForQuests": true,
+      "Focus": "",
+      "Goo": false,
+      "NPCSeconds": 40,
+      "NPCWeights": {
+        "Black Bear": 100,
+        "Brown Bear": 55,
+        "Bucko Bee": 35,
+        "Mother Bear": 70,
+        "Onett": 80,
+        "Panda Bear": 65,
+        "Polar Bear": 50,
+        "Riley Bee": 35,
+        "Science Bear": 90,
+        "Spirit Bear": 95
+      },
+      "Repeatable": true,
+      "UseToys": true
+    },
+    "Shop": {
+      "AllowEstimatedGearPrice": true,
+      "BuyBasicEggs": true,
+      "CustomPlan": {},
+      "EggPriceOverride": 0,
+      "EggStock": 1,
+      "Enabled": true,
+      "HoneyReserve": 0,
+      "Interval": 20,
+      "MaxEggPrice": 10000000,
+      "MaxSessionHoney": 0,
+      "MaxSinglePurchase": 300000000,
+      "ReservePercent": 5,
+      "VisitShop": true
+    },
+    "Tokens": {
+      "AttemptSeconds": 1.4,
+      "Detour": 30,
+      "Enabled": true,
+      "Ignore": {},
+      "MaxScan": 350,
+      "Priorities": {},
+      "Radius": 55,
+      "RetrySeconds": 8
+    },
+    "Toys": {
+      "Cooldowns": {
+        "Blueberry Dispenser": 14405,
+        "Free Ant Pass Dispenser": 7205,
+        "Free Royal Jelly Dispenser": 79205,
+        "Strawberry Dispenser": 14405,
+        "Treat Dispenser": 3605,
+        "Wealth Clock": 3605
+      },
+      "Enabled": true,
+      "LootSeconds": 4,
+      "MinBees": {
+        "Blueberry Dispenser": 0,
+        "Free Ant Pass Dispenser": 20,
+        "Free Royal Jelly Dispenser": 10,
+        "Strawberry Dispenser": 0,
+        "Treat Dispenser": 0,
+        "Wealth Clock": 5
+      },
+      "ScanSeconds": 35
+    },
+    "Travel": {
+      "Height": 3,
+      "Mode": "Tween",
+      "Speed": 70,
+      "StuckSeconds": 4,
+      "Timeout": 25,
+      "Tolerance": 5
+    }
+  },
+  "Format": "BSSAutoProgress",
+  "Name": "balanced",
+  "Version": 1
+}
