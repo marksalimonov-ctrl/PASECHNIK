@@ -41,6 +41,7 @@
       "Bubbles": true,
       "Clouds": false,
       "DigSeconds": 0.8,
+      "EffectMaxHeight": 80,
       "Enabled": true,
       "Exclude": [
         "Stump Field",
@@ -61,6 +62,8 @@
         "Clover Field"
       ],
       "RotationSeconds": 600,
+      "SparkleRetrySeconds": 12,
+      "Sparkles": false,
       "SprinklerSeconds": 300,
       "Sprinklers": true,
       "Strategy": "Balanced",

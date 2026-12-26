@@ -1,8 +1,8 @@
--- Pasechnik / Пасечник 1.0.0 | original source in src/ | no external loaders
+-- Pasechnik / Пасечник 1.1.0 | original source in src/ | no external loaders
 
 local Core = (function()
 -- Pure Lua policy/configuration code; no Roblox globals.
-local Core = {NAME = "Пасечник", VERSION = "1.0.0", FORMAT = "BSSAutoProgress", SCHEMA_VERSION = 1}
+local Core = {NAME = "Пасечник", VERSION = "1.1.0", FORMAT = "BSSAutoProgress", SCHEMA_VERSION = 1}
 
 local function leaf(kind, default, min, max, values)
     return {kind = kind, default = default, min = min, max = max, values = values}
@@ -77,7 +77,8 @@ Core.Schema = {
         RotationSeconds=num(600,30,7200),Rotation=list({"Dandelion Field","Sunflower Field","Clover Field"}),
         Exclude=list({"Stump Field","Coconut Field","Pepper Patch","Ant Field"}),
         Weights=map({}),MinBees=map({}),Sprinklers=bool(true),SprinklerSeconds=num(300,30,3600),
-        Bubbles=bool(true),Clouds=bool(false),Balloons=bool(false),Flames=bool(false)},
+        Bubbles=bool(true),Clouds=bool(false),Balloons=bool(false),Flames=bool(false),
+        Sparkles=bool(false),SparkleRetrySeconds=num(12,2,120),EffectMaxHeight=num(80,10,150)},
     Convert={Enabled=bool(true),AtPercent=num(95,20,100),ResumePercent=num(2,0,20),
         Timeout=num(180,15,900),StallSeconds=num(25,5,120),BalloonSeconds=num(0,0,180),
         MicroConverters=bool(false),MicroReserve=num(20,0,10000),MicroInterval=num(30,15,600)},
@@ -282,6 +283,10 @@ function Core.selectField(config,fields,bees,tasks,rotationIndex)
         end
     end; return best
 end
+function Core.effectInField(x,y,z,halfX,halfZ,maxHeight)
+    return Core.finite(x) and Core.finite(y) and Core.finite(z)
+        and math.abs(x)<=halfX and math.abs(z)<=halfZ and y>=-10 and y<=maxHeight
+end
 function Core.pattern(kind,step,radius,spacing)
     if kind=="Center" then return 0,0 end
     if kind=="Circle" then local angle=(step%16)*math.pi/8; return math.cos(angle)*radius,math.sin(angle)*radius end
@@ -333,6 +338,7 @@ function Runtime.new(Core,config,env)
         Generation=0,Connections={},Log={},Modules={},Busy={},Rate={},Next={},Blocked={},
         Snapshot={Inventory={},Bees=0,Tasks={}},SnapshotAt=-math.huge,Stats={},
         Profile="balanced",MemoryProfiles={},TokenAttempts=setmetatable({},{__mode="k"}),
+        SparkleTargets={},SparkleAttempts=setmetatable({},{__mode="k"}),
         State={Toys={},PlanterSteps={},Consumables={}},Session={Spent=0,Food=0,Rerolls=0,
             Started=os.clock(),Earned=0,Tokens=0,Conversions=0,Deaths=0},
         LastFieldAt=0,Field=nil,PatternStep=0,RotationIndex=1,LastRotation=os.clock(),
@@ -440,6 +446,13 @@ function Runtime.new(Core,config,env)
     function app:pause(reason)
         self.Running=false;self.Generation=self.Generation+1;self:cancelMove()
         self.TaskName="—";self.Status=reason or "Пауза"
+    end
+    function app:resetDisplayStats()
+        -- Spending/food/reroll budgets deliberately survive a display reset.
+        self.InitialTotal=get(self.Stats,"Totals","Honey")
+        self.Session.Started=os.clock();self.Session.Earned=0;self.Session.Tokens=0
+        self.Session.Conversions=0;self.Session.Deaths=0
+        self:log("INFO","Статистика сброшена; лимиты расходов сохранены")
     end
     function app:start()
         if self.Unloaded then return false,"Script unloaded" end
@@ -1143,6 +1156,45 @@ function Runtime.new(Core,config,env)
             end
         end
     end
+    function app:sparkles(ctx,field)
+        if not self.Config.Farm.Sparkles then return false end
+        local folder=workspace:FindFirstChild("Flowers")
+        if self.SparkleFolder~=folder then
+            for _,c in ipairs(self.SparkleConnections or {}) do c:Disconnect() end
+            self.SparkleConnections={};self.SparkleTargets={};self.SparkleFolder=folder
+            if folder then
+                local function add(obj)
+                    if obj.Name=="Sparkles" and obj:IsA("Sparkles") then self.SparkleTargets[obj]=true end
+                end
+                for _,obj in ipairs(folder:GetDescendants()) do add(obj) end
+                self.SparkleConnections={folder.DescendantAdded:Connect(add),folder.DescendantRemoving:Connect(function(obj)
+                    self.SparkleTargets[obj]=nil
+                end)}
+                for _,c in ipairs(self.SparkleConnections) do self.Connections[#self.Connections+1]=c end
+            end
+        end
+        local _,_,root=self:character();if not root then return false end
+        local best,part,distance;local now=os.clock()
+        for effect in pairs(self.SparkleTargets) do
+            if effect.Parent and effect.Enabled then
+                local flower=effect:FindFirstAncestorWhichIsA("BasePart")
+                if flower and self:atField(flower.Position,field,0)
+                    and now-(self.SparkleAttempts[flower] or -math.huge)>=self.Config.Farm.SparkleRetrySeconds then
+                    local d=(flower.Position-root.Position).Magnitude
+                    if d<=self.Config.Tokens.Detour and (not distance or d<distance) then best,part,distance=effect,flower,d end
+                end
+            end
+        end
+        if not part then return false end
+        self.SparkleAttempts[part]=now
+        local target=Vector3.new(part.Position.X,root.Position.Y,part.Position.Z)
+        if not self:move(target,ctx,true) then return false end
+        local untilTime=os.clock()+2
+        while ctx:valid() and best.Parent and best.Enabled and os.clock()<untilTime do
+            self:dig(ctx);ctx:wait(0.15)
+        end
+        return true
+    end
     function app:fieldEffect(ctx,field)
         local containers={}
         if self.Config.Farm.Bubbles or self.Config.Farm.Flames then
@@ -1161,8 +1213,10 @@ function Runtime.new(Core,config,env)
                     or (self.Config.Farm.Clouds and container.Name=="Clouds")
                     or (self.Config.Farm.Balloons and value(p:FindFirstChild("PlayerName"))==player.Name)
                 local pos=eligible and (position(p:FindFirstChild("Plane") or p:FindFirstChild("BalloonRoot")) or position(p))
-                if pos and self:atField(pos,field,0) then
-                    local d=(pos-r.Position).Magnitude
+                local localPos=pos and field.Part.CFrame:PointToObjectSpace(pos)
+                if localPos and Core.effectInField(localPos.X,localPos.Y,localPos.Z,
+                    field.Part.Size.X/2,field.Part.Size.Z/2,self.Config.Farm.EffectMaxHeight) then
+                    local d=Vector3.new(pos.X-r.Position.X,0,pos.Z-r.Position.Z).Magnitude
                     if d>3 and d<self.Config.Tokens.Detour and (not dist or d<dist) then best,dist=pos,d end
                 end
             end
@@ -1197,6 +1251,7 @@ function Runtime.new(Core,config,env)
             end
         end
         if self:tokens(ctx,field.Part.Position,c.Tokens.Radius,field) then return end
+        if self:sparkles(ctx,field) then return end
         if self:fieldEffect(ctx,field) then return end
         local radius=math.max(2,math.min(c.Farm.Radius,field.Part.Size.X/2-3,field.Part.Size.Z/2-3))
         local x,z=Core.pattern(c.Farm.Pattern,self.PatternStep,radius,c.Farm.LaneSpacing)
@@ -1563,6 +1618,7 @@ function UI.new(Core,app)
         Pattern="Маршрут",Radius="Радиус",Rotation="Ротация полей",Exclude="Исключённые поля",
         Weights="Веса полей",MinBees="Минимум пчёл",Sprinklers="Ставить спринклер",
         Bubbles="Собирать пузыри",Clouds="Позиция под облаками",Balloons="Позиция под своим шаром",Flames="Позиция у огня",
+        Sparkles="Искрящиеся цветы",SparkleRetrySeconds="Повтор цветка, сек.",EffectMaxHeight="Высота эффектов над полем",
         AtPercent="Конвертация при заполнении, %",ResumePercent="Порог возобновления, %",
         MicroConverters="Микроконвертеры",MicroReserve="Оставлять микроконвертеров",
         Priorities="Приоритеты ID токенов",Ignore="Игнорируемые ID токенов",Detour="Максимальный обход",
@@ -1711,6 +1767,9 @@ function UI.new(Core,app)
                 app:pause("Переход на сервер");app:saveState()
                 app.Services.TeleportService:Teleport(game.PlaceId,app.Player);return true
             end);rejoin.Position=UDim2.fromOffset(314,6)
+            local reset=button(controls,"Сброс статистики",175,function()
+                app:resetDisplayStats();return true,"Статистика сброшена; лимиты расходов сохранены"
+            end);reset.Position=UDim2.fromOffset(467,6)
             logBox=label(listFrame,"",12);logBox.Size=UDim2.new(1,-12,0,400);logBox.TextYAlignment=Enum.TextYAlignment.Top;logBox.TextColor3=colors.Muted
         end
     end
@@ -1775,6 +1834,7 @@ public.Save=function(name) return app:save(name) end
 public.Load=function(name) local ok,err=app:load(name);if ok and app.UIRefresh then app.UIRefresh() end;return ok,err end
 public.ListProfiles=function() return app:listProfiles() end
 public.Diagnostics=function() return app:diagnostics() end
+public.ResetStats=function() app:resetDisplayStats() end
 public.Rescan=function() app:pause("Повторная проверка API");app:rescan() end
 Env.BSSAutoProgress=public
 UI.new(Core,app)
