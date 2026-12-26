@@ -85,10 +85,9 @@
     "Hive": {
       "Claim": true,
       "Eggs": [
-        "Basic",
-        "Silver"
+        "Basic"
       ],
-      "Feed": true,
+      "Feed": false,
       "FeedBatch": 5,
       "FeedInterval": 15,
       "Food": "Treat",
@@ -117,7 +116,7 @@
         "Ticket": 500,
         "Treat": 100
       },
-      "TargetBees": 25,
+      "TargetBees": 50,
       "TargetLevel": 7
     },
     "Planters": {
@@ -144,7 +143,7 @@
     },
     "Quests": {
       "Accept": true,
-      "DialogTimeout": 18,
+      "DialogTimeout": 45,
       "Enabled": true,
       "FeedForQuests": true,
       "Focus": "",
@@ -153,12 +152,12 @@
       "NPCWeights": {
         "Black Bear": 100,
         "Brown Bear": 55,
-        "Bucko Bee": 35,
+        "Bucko Bee": 70,
         "Mother Bear": 70,
         "Onett": 80,
         "Panda Bear": 65,
         "Polar Bear": 50,
-        "Riley Bee": 35,
+        "Riley Bee": 0,
         "Science Bear": 90,
         "Spirit Bear": 95
       },
@@ -177,7 +176,7 @@
       "MaxEggPrice": 10000000,
       "MaxSessionHoney": 0,
       "MaxSinglePurchase": 300000000,
-      "ReservePercent": 5,
+      "ReservePercent": 15,
       "VisitShop": true
     },
     "Tokens": {
@@ -213,7 +212,7 @@
     },
     "Travel": {
       "Height": 3,
-      "Mode": "Tween",
+      "Mode": "Walk",
       "Speed": 70,
       "StuckSeconds": 4,
       "Timeout": 25,

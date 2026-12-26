@@ -1,8 +1,8 @@
--- Pasechnik / Пасечник 1.1.0 | original source in src/ | no external loaders
+-- Pasechnik / Пасечник 1.2.0 | original source in src/ | no external loaders
 
 local Core = (function()
 -- Pure Lua policy/configuration code; no Roblox globals.
-local Core = {NAME = "Пасечник", VERSION = "1.1.0", FORMAT = "BSSAutoProgress", SCHEMA_VERSION = 1}
+local Core = {NAME = "Пасечник", VERSION = "1.2.0", FORMAT = "BSSAutoProgress", SCHEMA_VERSION = 1}
 
 local function leaf(kind, default, min, max, values)
     return {kind = kind, default = default, min = min, max = max, values = values}
@@ -68,10 +68,10 @@ Core.Schema = {
     General={AutoStart=bool(false),TickSeconds=num(0.3,0.15,3),StatsInterval=num(1,0.5,10),
         RemoteTimeout=num(12,2,60),ErrorPauseAfter=num(6,1,30),UIKey=str("RightShift"),PanicKey=str("F8"),
         AntiIdle=bool(true),SaveRuntime=bool(true),RuntimeSaveSeconds=num(60,15,600)},
-    Travel={Mode=enum("Tween",{"Tween","Teleport","Walk"}),Speed=num(70,8,250),
+    Travel={Mode=enum("Walk",{"Tween","Teleport","Walk"}),Speed=num(70,8,250),
         Height=num(3,1,8),Tolerance=num(5,1,12),Timeout=num(25,3,90),StuckSeconds=num(4,1,15)},
     Farm={Enabled=bool(true),FieldMode=enum("Quest",{"Quest","Selected","Rotation","Best"}),
-        Field=str("Dandelion Field"),Strategy=enum("Balanced",{"Balanced","EarlyBlue","Honey"}),
+        Field=str("Dandelion Field"),Strategy=enum("Balanced",{"Balanced","EarlyBlue","EarlyRed","Honey"}),
         Pattern=enum("Snake",{"Snake","Circle","Random","Center"}),Radius=num(22,3,60),
         LaneSpacing=num(7,2,20),DigSeconds=num(0.8,0.3,5),SwitchSeconds=num(35,5,600),
         RotationSeconds=num(600,30,7200),Rotation=list({"Dandelion Field","Sunflower Field","Clover Field"}),
@@ -86,12 +86,12 @@ Core.Schema = {
         AttemptSeconds=num(1.4,0.3,5),RetrySeconds=num(8,1,60),MaxScan=num(350,25,1500),
         Priorities=map({}),Ignore=list({})},
     Quests={Enabled=bool(true),Accept=bool(true),Repeatable=bool(true),NPCSeconds=num(40,10,600),
-        DialogTimeout=num(18,3,60),Focus=str(""),Goo=bool(false),
+        DialogTimeout=num(45,3,120),Focus=str(""),Goo=bool(false),
         NPCWeights=map({["Black Bear"]=100,["Mother Bear"]=70,["Brown Bear"]=55,
             ["Panda Bear"]=65,["Science Bear"]=90,["Polar Bear"]=50,["Spirit Bear"]=95,
             ["Onett"]=80,["Bucko Bee"]=35,["Riley Bee"]=35}),
         FeedForQuests=bool(true),UseToys=bool(true)},
-    Hive={Claim=bool(true),Hatch=bool(true),TargetBees=num(25,1,50),
+    Hive={Claim=bool(true),Hatch=bool(true),TargetBees=num(50,1,50),
         Eggs=list({"Basic","Silver"}),Reserves=map({Gold=5,Diamond=5,Star=99,RoyalJelly=0,
             StarJelly=10,Treat=100,Ticket=500,SuperSmoothie=99,Glitter=25}),
         Feed=bool(true),TargetLevel=num(7,1,25),Food=enum("Treat",{"Treat","SunflowerSeed","Strawberry","Blueberry","Pineapple","MoonCharm","Bitterberry","Neonberry","GingerbreadBear","AgedGingerbreadBear"}),FeedBatch=num(5,1,100),
@@ -257,6 +257,7 @@ function Core.fieldScore(config,field,bees,tasks)
     local score=(config.Farm.Weights[field.Name] or 0)+math.min(min,25)*0.3
     if field.Name==config.Farm.Field then score=score+2 end
     if config.Farm.Strategy=="EarlyBlue" and field.Color=="Blue" then score=score+12 end
+    if config.Farm.Strategy=="EarlyRed" and field.Color=="Red" then score=score+12 end
     if config.Farm.FieldMode=="Quest" then
         for _,t in ipairs(tasks or {}) do
             if t.Type=="Collect Pollen" or (t.Type=="Collect Goo" and config.Quests.Goo) then
@@ -296,9 +297,49 @@ function Core.pattern(kind,step,radius,spacing)
     if row%2==1 then right=not right end
     return right and radius or -radius,-radius+row*(radius*2/(lanes-1))
 end
+function Core.equipmentName(v)
+    if type(v)=="table" then v=v.Type or v.Name end
+    if type(v)~="string" or v=="" then return nil end
+    return v
+end
+function Core.questOption(text)
+    if type(text)~="string" then return false end
+    local t=text:lower()
+    for _,word in ipairs({"buy","purchase","ticket","robux","купить","билет"}) do
+        if t:find(word,1,true) then return false end
+    end
+    return t:find("talk to",1,true)~=nil or t:find("quest",1,true)~=nil
+        or t:find("claim reward",1,true)~=nil or t:find("поговор",1,true)~=nil
+        or t:find("задани",1,true)~=nil
+end
+function Core.upgradeRank(category,equipped,owned)
+    local ranks=Core.ItemRanks[category];if not ranks then return nil end
+    local name=Core.equipmentName(equipped);local current=name and ranks[name]
+    if not current then return nil end -- Unknown late-game gear is never assumed to be starter gear.
+    for item,has in pairs(owned or {}) do
+        if has==true and ranks[item] then current=math.max(current,ranks[item]) end
+    end
+    return current
+end
+function Core.stage(bees)
+    if bees>=35 then return "35+ пчёл: текущая сборка и квесты"
+    elseif bees>=25 then return "25–34 пчелы: верхние поля"
+    elseif bees>=15 then return "15–24 пчелы: средние поля"
+    elseif bees>=10 then return "10–14 пчёл"
+    elseif bees>=5 then return "5–9 пчёл" end
+    return "Начало: до 5 пчёл"
+end
 function Core.preset(name)
     local c=Core.defaults()
-    if name=="early_blue" then c.Farm.Strategy="EarlyBlue";c.Farm.Field="Blue Flower Field"
+    if name=="early_blue" or name=="early_red" then
+        local blue=name=="early_blue"
+        c.Farm.Strategy=blue and "EarlyBlue" or "EarlyRed"
+        c.Farm.Field=blue and "Blue Flower Field" or "Mushroom Field"
+        c.Quests.NPCWeights["Bucko Bee"]=blue and 70 or 0
+        c.Quests.NPCWeights["Riley Bee"]=blue and 0 or 70
+        c.Farm.Bubbles=blue;c.Farm.Flames=not blue
+        c.Hive.Eggs={"Basic"};c.Hive.Reroll=false;c.Hive.Feed=false;c.Quests.FeedForQuests=true
+        c.Shop.HoneyReserve=0;c.Shop.ReservePercent=15
     elseif name=="quests" then c.Quests.NPCSeconds=25;c.Farm.SwitchSeconds=20
     elseif name=="honey" then c.Farm.FieldMode="Best";c.Farm.Strategy="Honey";c.Combat.Enabled=false;c.Quests.Enabled=false
     elseif name=="manual_budget" then c.Shop.Enabled=false;c.Hive.Feed=false;c.Hive.Reroll=false;c.Quests.FeedForQuests=false
@@ -337,7 +378,7 @@ function Runtime.new(Core,config,env)
     local app={Core=Core,Config=Core.copy(config),Env=env,Running=false,Unloaded=false,
         Generation=0,Connections={},Log={},Modules={},Busy={},Rate={},Next={},Blocked={},
         Snapshot={Inventory={},Bees=0,Tasks={}},SnapshotAt=-math.huge,Stats={},
-        Profile="balanced",MemoryProfiles={},TokenAttempts=setmetatable({},{__mode="k"}),
+        Profile="balanced",MemoryProfiles={},GearFloor={},TokenAttempts=setmetatable({},{__mode="k"}),
         SparkleTargets={},SparkleAttempts=setmetatable({},{__mode="k"}),
         State={Toys={},PlanterSteps={},Consumables={}},Session={Spent=0,Food=0,Rerolls=0,
             Started=os.clock(),Earned=0,Tokens=0,Conversions=0,Deaths=0},
@@ -594,8 +635,8 @@ function Runtime.new(Core,config,env)
         for _,entry in pairs(get(stats,"Quests","Active") or {}) do
             local name=type(entry)=="table" and entry.Name or type(entry)=="string" and entry
             if name then
-                local ok,data=self:identityCall(q.Get,nil,name)
-                local good,progress=self:identityCall(q.Progress,nil,name,stats)
+                local ok,data=self:identityCall(q.Get,q,name)
+                local good,progress=self:identityCall(q.Progress,q,name,stats)
                 if ok and good and type(data)=="table" and type(progress)=="table" and not data.Hidden
                     and (self.Config.Quests.Repeatable or not data.Repeatable)
                     and (self.Config.Quests.NPCWeights[data.NPC] or 0)>0
@@ -623,7 +664,7 @@ function Runtime.new(Core,config,env)
         self.SnapshotAt=os.clock()
         local stats;local cache=self:module("ClientStatCache")
         if type(cache)=="table" and type(cache.Get)=="function" then
-            local ok,s=self:identityCall(cache.Get,cache,{})
+            local ok,s=self:identityCall(cache.Get,cache)
             if ok and type(s)=="table" then stats=s end
         end
         if not stats and os.clock()-(self.LastStatsRequest or -100)>5 then
@@ -631,7 +672,7 @@ function Runtime.new(Core,config,env)
             local ok,s=self:remote("RetrievePlayerStats",{},nil,5)
             if ok and type(s)=="table" then stats=s end
         end
-        if stats then self.LastDataAt=os.clock() end
+        if stats then self.LastDataAt=os.clock();self.StatsReads=(self.StatsReads or 0)+1 end
         stats=stats or self.Stats;self.Stats=stats
         local core=player:FindFirstChild("CoreStats")
         local function stat(name)
@@ -662,7 +703,12 @@ function Runtime.new(Core,config,env)
         if Core.finite(total) then self.InitialTotal=self.InitialTotal or total;self.Session.Earned=math.max(0,total-self.InitialTotal) end
         self.Snapshot={Honey=honey,TotalHoney=total,Pollen=pollen,Capacity=capacity,Inventory=inventory,
             Bees=count,Cells=cells,AverageLevel=levels>0 and totalLevel/levels or nil,
-            Collector=stats.EquippedCollector,Backpack=stats.EquippedBackpack,Tasks=self:readQuests(stats)}
+            Collector=Core.equipmentName(stats.EquippedCollector),Backpack=Core.equipmentName(stats.EquippedBackpack),Tasks=self:readQuests(stats)}
+        self.ProgressStage=Core.stage(count)
+        for _,category in ipairs({"Collector","Backpack"}) do
+            local rank=Core.upgradeRank(category,self.Snapshot[category])
+            if rank then self.GearFloor[category]=math.max(self.GearFloor[category] or 0,rank) end
+        end
         if not capacity or capacity<=0 or pollen==nil then self:block("capacity","Cannot read pollen/capacity; export diagnostics")
         else self:clearBlock("capacity") end
         return self.Snapshot
@@ -686,9 +732,15 @@ function Runtime.new(Core,config,env)
         if not ctx:valid() or not self:due("dig",self.Config.Farm.DigSeconds) then return end
         local c,h=self:character();if not c then return end
         local tool=c:FindFirstChildOfClass("Tool")
-        if not tool then tool=player.Backpack:FindFirstChildOfClass("Tool");if tool then h:EquipTool(tool) end end
-        if tool then pcall(function() tool:Activate() end)
-        else self:remote("ToolCollect",{},ctx,self.Config.Farm.DigSeconds) end
+        local inventory=player:FindFirstChildOfClass("Backpack")
+        if not tool then tool=inventory and inventory:FindFirstChildOfClass("Tool");if tool then h:EquipTool(tool) end end
+        if not tool then self:block("dig","Инструмент не найден в персонаже/Backpack");return end
+        local event=tool:FindFirstChild("ClickEvent",true)
+        local ok,err=pcall(function()
+            if event and event:IsA("RemoteEvent") then event:FireServer()
+            else tool:Activate() end
+        end)
+        if ok then self:clearBlock("dig") else self:block("dig",tostring(err)) end
     end
     function app:tokens(ctx,center,radius,field,seconds)
         if not self.Config.Tokens.Enabled then return false end
@@ -788,17 +840,36 @@ function Runtime.new(Core,config,env)
                 and os.clock()>(self.Next["npc:"..npc.Name] or 0) and (not weight or w>weight) then best,weight=npc,w end
         end;return best
     end
-    function app:click(button)
-        if not button or not button:IsA("GuiButton") then return false end
+    function app:click(button,alternate)
+        if not button or not button:IsA("GuiButton") or not button.Visible then return false end
+        local event=alternate and button.Activated or button.MouseButton1Click
         local signal=env.firesignal or firesignal
-        if type(signal)=="function" then return pcall(signal,button.MouseButton1Click) end
+        if type(signal)=="function" then
+            local ok=pcall(signal,event)
+            if ok then return true end
+        end
+        local connections=env.getconnections or getconnections
+        if type(connections)=="function" then
+            local ok,list=pcall(connections,event);local called=false
+            if ok and type(list)=="table" then for _,connection in ipairs(list) do
+                if connection.Enabled~=false and type(connection.Function)=="function" then
+                    local good=self:identityCall(connection.Function);called=good or called
+                end
+            end end
+            if called then return true end
+        end
         if not button.Visible or button.AbsoluteSize.X<=0 then return false end
         local point=button.AbsolutePosition+button.AbsoluteSize/2
-        local topLeft=S.GuiService:GetGuiInset();point=point+topLeft
-        return pcall(function()
+        local screen=button:FindFirstAncestorWhichIsA("ScreenGui")
+        if screen and not screen.IgnoreGuiInset then local topLeft=S.GuiService:GetGuiInset();point=point+topLeft end
+        local visible=self.Gui and self.Gui.Enabled
+        if self.Gui then self.Gui.Enabled=false end
+        local ok=pcall(function()
             S.VirtualInputManager:SendMouseButtonEvent(point.X,point.Y,0,true,game,0)
             S.VirtualInputManager:SendMouseButtonEvent(point.X,point.Y,0,false,game,0)
         end)
+        if self.Gui then self.Gui.Enabled=visible end
+        return ok
     end
     function app:talk(npc,ctx)
         self.Next["npc:"..npc.Name]=os.clock()+self.Config.Quests.NPCSeconds
@@ -809,19 +880,37 @@ function Runtime.new(Core,config,env)
         if not ok then self:block("npc",tostring(err));return end
         ctx:wait(0.4)
         local deadline=os.clock()+self.Config.Quests.DialogTimeout
-        local seen=false
+        local seen=false;local lastText;local changedAt=os.clock()
         while ctx:valid() and os.clock()<deadline do
             local screen=player.PlayerGui:FindFirstChild("ScreenGui");local dialog=screen and screen:FindFirstChild("NPC")
             if dialog and dialog.Visible then
                 seen=true
-                local options=dialog:FindFirstChild("OptionFrame");local choice=options and options:FindFirstChild("Option2")
-                if options and options.Visible and choice and choice.Visible and choice:IsA("TextButton") and choice.Text:find("Talk to",1,true) then
-                    self:click(choice)
-                elseif options and options.Visible then
-                    self:block("npc","Unknown dialog options at "..npc.Name.."; select them manually");break
-                else self:click(dialog:FindFirstChild("ButtonOverlay")) end
-            elseif seen then break end
-            ctx:wait(0.3)
+                local lines={}
+                for _,obj in ipairs(dialog:GetDescendants()) do
+                    if obj:IsA("TextLabel") and obj.Visible then lines[#lines+1]=obj.Text end
+                end
+                local text=table.concat(lines,"|")
+                if text~=lastText then lastText=text;changedAt=os.clock() end
+                local options=dialog:FindFirstChild("OptionFrame",true);local choice;local hasOptions=false
+                if options and options.Visible then for _,button in ipairs(options:GetDescendants()) do
+                    if button:IsA("TextButton") and button.Visible and button.Text~="" then
+                        hasOptions=true
+                        if Core.questOption(button.Text) then choice=button end
+                    end
+                end end
+                local target=choice or (not hasOptions and dialog:FindFirstChild("ButtonOverlay",true))
+                if not target or not self:click(target,os.clock()-changedAt>2 and math.floor(os.clock()*4)%2==0) then
+                    self:block("npc","Не удалось продолжить диалог: "..npc.Name)
+                    self:pause("Диалог требует выбора; проверь диагностику");return
+                end
+            elseif seen then self:clearBlock("npc");self:log("OK","Диалог завершён: "..npc.Name);break end
+            ctx:wait(0.15)
+        end
+        local screen=player.PlayerGui:FindFirstChild("ScreenGui");local dialog=screen and screen:FindFirstChild("NPC")
+        if dialog and dialog.Visible then
+            self.Next["npc:"..npc.Name]=os.clock()+120
+            self:block("npc","Диалог не закрылся за отведённое время: "..npc.Name)
+            self:pause("Незавершённый диалог; автоматизация остановлена")
         end
         self:refresh(true)
     end
@@ -928,7 +1017,20 @@ function Runtime.new(Core,config,env)
     end
     function app:shop(ctx)
         local s=self.Snapshot;local cfg=self.Config.Shop
-        local ranks={Collector=Core.ItemRanks.Collector[s.Collector],Backpack=Core.ItemRanks.Backpack[s.Backpack]}
+        local ranks={}
+        for _,category in ipairs({"Collector","Backpack"}) do
+            local owned={};local pkg=self:module(category.."Package")
+            if type(pkg)=="table" and type(pkg.PlayerHas)=="function" then
+                for item in pairs(Core.ItemRanks[category]) do
+                    local ok,has=self:identityCall(pkg.PlayerHas,{Type=item},self.Stats)
+                    if ok and has==true then owned[item]=true end
+                end
+            end
+            ranks[category]=Core.upgradeRank(category,s[category],owned)
+            if ranks[category] then ranks[category]=math.max(ranks[category],self.GearFloor[category] or 0) end
+            if not ranks[category] then self:block("gear:"..category,"Неизвестная экипировка: покупки категории остановлены")
+            else self:clearBlock("gear:"..category) end
+        end
         local equipped={Collector=s.Collector,Backpack=s.Backpack}
         for _,entry in ipairs(self:catalog()) do
             if equipped[entry.Category]==entry.Item and ranks[entry.Category]==nil then ranks[entry.Category]=entry.Rank end
@@ -957,7 +1059,7 @@ function Runtime.new(Core,config,env)
                 if price and price<=p.Cost and Core.canAfford(self.Config,price,s.Honey,self.Session.Spent,s.Inventory,p.Materials) then possible={p=p,price=price};break end
             end
         end
-        self.NextGoal=nextGoal or (s.Bees<self.Config.Hive.TargetBees and "Пчёлы / Basic Egg" or "Настрой свой следующий предмет в Shop.CustomPlan")
+        self.NextGoal=nextGoal or "Каталог пройден / проверь текущие квесты и свой план покупок"
         if possible then
             local p=possible.p;local before=s.Honey
             if cfg.VisitShop then
@@ -965,6 +1067,7 @@ function Runtime.new(Core,config,env)
                 if pos and not self:move(pos,ctx) then return end
             end
             self:log("INFO","Покупка "..p.Item.."; оценка "..Core.format(possible.price))
+            self.Next.shop=os.clock()+120
             self:verify("Покупка "..p.Item,ctx,function()
                 local ok,err=self:remote("ItemPackageEvent",{"Purchase",{Type=p.Item,Category=p.Category,Mute=true,Amount=1}},ctx,3)
                 if not ok then return false,err end
@@ -1319,6 +1422,12 @@ function Runtime.new(Core,config,env)
         local c,err=Core.unpackProfile(t);if not c then return false,err end
         local ok,msg=self:setConfig(c,true);if ok then self.Profile=name end;return ok,msg
     end
+    function app:applyPreset(name)
+        local c,err=Core.preset(name);if not c then return false,err end
+        local ok,msg=self:setConfig(c,true)
+        if ok then self.Profile=name end
+        return ok,msg
+    end
     function app:listProfiles()
         local out={};local seen={}
         local function add(name) if Core.profileName(name) and not seen[name] then out[#out+1]=name;seen[name]=true end end
@@ -1405,8 +1514,14 @@ function Runtime.new(Core,config,env)
         if fresh then self:clearBlock("stats-freshness")
         else self:block("stats-freshness","Inventory/wallet data stale; spending and hive changes paused") end
         if c.Quests.Enabled and c.Quests.Accept then local npc=self:nextNPC();if npc then return "npc",c.Quests.DialogTimeout+c.Travel.Timeout+5,false,npc end end
-        if fresh and c.Hive.Hatch and self:due("hatch",12) then return "hatch",35 end
-        if fresh and c.Shop.Enabled and self:due("shop",c.Shop.Interval) then return "shop",35 end
+        local hatchable=false
+        if s.Bees<c.Hive.TargetBees then for _,cell in ipairs(s.Cells or {}) do
+            if cell.Known and not cell.Bee then for _,egg in ipairs(c.Hive.Eggs) do
+                if (s.Inventory[egg] or 0)>(c.Hive.Reserves[egg] or 0) then hatchable=true end
+            end end
+        end end
+        if fresh and c.Hive.Hatch and hatchable and self:due("hatch",12) then return "hatch",35 end
+        if fresh and (self.StatsReads or 0)>=2 and c.Shop.Enabled and self:due("shop",c.Shop.Interval) then return "shop",35 end
         if fresh and c.Quests.Enabled and c.Quests.FeedForQuests and self:due("questFeed",c.Hive.FeedInterval) then
             for _,t in ipairs(s.Tasks) do
                 if t.Type=="Use Items" and t.Description:find("Feed",1,true) then return "feed",35,false,t end
@@ -1451,7 +1566,7 @@ function Runtime.new(Core,config,env)
         end
         local last=self:readJSON(self.RootPath.."/last-profile.json")
         if last and Core.profileName(last.Name) then self:load(last.Name) end
-        for _,name in ipairs({"balanced","early_blue","quests","honey","manual_budget"}) do
+        for _,name in ipairs({"balanced","early_blue","early_red","quests","honey","manual_budget"}) do
             self.MemoryProfiles[name]=Core.envelope(Core.preset(name),name)
         end
         self.Connections[#self.Connections+1]=player.Idled:Connect(function()
@@ -1724,6 +1839,13 @@ function UI.new(Core,app)
         local info=label(listFrame,app.HasFiles and ("Папка executor: "..app.RootPath.."/profiles")
             or "Файловый API недоступен: профили хранятся в памяти; экспортируй JSON для сохранения.",12)
         info.Size=UDim2.new(1,-8,0,42);info.TextColor3=colors.Muted
+        local fresh=row(listFrame,46)
+        local blue=button(fresh,"Новый синий профиль",215,function()
+            local ok,err=app:applyPreset("early_blue");if ok then showPage("Конфиги") end;return ok,err
+        end,colors.Blue);blue.Position=UDim2.fromOffset(8,7)
+        local red=button(fresh,"Новый красный профиль",215,function()
+            local ok,err=app:applyPreset("early_red");if ok then showPage("Конфиги") end;return ok,err
+        end,colors.Bad);red.Position=UDim2.fromOffset(231,7)
         local controls=row(listFrame,86)
         profileName=textbox(controls,"Имя: letters_digits_-",app.Profile,240);profileName.Position=UDim2.fromOffset(10,8)
         local save=button(controls,"Сохранить",108,function() return app:save(profileName.Text) end,colors.Accent);save.Position=UDim2.fromOffset(260,8)
@@ -1787,7 +1909,8 @@ function UI.new(Core,app)
                     app.Status,app.TaskName,app.Profile,Core.format(s.Honey),Core.format(app.Session.Earned),Core.format(app.Session.Earned/elapsed*3600),
                     Core.format(s.Pollen),Core.format(s.Capacity),s.Bees or 0,s.AverageLevel and string.format("%.1f",s.AverageLevel) or "?",
                     Core.format(app.Session.Spent),app.Session.Conversions,app.Session.Tokens,app.NextGoal or "—",
-                    #blocked>0 and ("Недоступно: "..table.concat(blocked," | "):sub(1,450)) or "")
+                    (app.ProgressStage or "Определение прогресса").." | "..tostring(s.Collector or "сборщик неизвестен").." / "..tostring(s.Backpack or "рюкзак неизвестен").."\n"..
+                    (#blocked>0 and ("Недоступно: "..table.concat(blocked," | "):sub(1,450)) or ""))
             end
             if logBox then
                 local lines={"Журнал (последние 18 записей):"}
@@ -1832,6 +1955,7 @@ public.Export=function() return app:export() end
 public.Import=function(raw) local ok,err=app:import(raw);if ok and app.UIRefresh then app.UIRefresh() end;return ok,err end
 public.Save=function(name) return app:save(name) end
 public.Load=function(name) local ok,err=app:load(name);if ok and app.UIRefresh then app.UIRefresh() end;return ok,err end
+public.ApplyPreset=function(name) local ok,err=app:applyPreset(name);if ok and app.UIRefresh then app.UIRefresh() end;return ok,err end
 public.ListProfiles=function() return app:listProfiles() end
 public.Diagnostics=function() return app:diagnostics() end
 public.ResetStats=function() app:resetDisplayStats() end
